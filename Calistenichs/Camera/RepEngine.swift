@@ -112,7 +112,7 @@ final class RepEngine {
         } else if elbow < 100 { feedback = "Çeneni bara çıkar" }
     }
 
-    private func updateGrip(_ f: PoseFrame, midX: Double?, shoulderY: Double?) {
+    private func updateGrip(_ f: PoseFrame, midX: CGFloat?, shoulderY: CGFloat?) {
         guard let mx = midX else { return }
         for h in f.hands {
             guard let i = h.indexMCP, let l = h.littleMCP else { continue }
@@ -140,9 +140,9 @@ final class RepEngine {
         return x
     }
 
-    private func adaptive(_ signal: Double?, scale: Double?, startHigh: Bool, minRange: Double, missing: String) {
+    private func adaptive(_ signal: CGFloat?, scale: Double?, startHigh: Bool, minRange: Double, missing: String) {
         guard let s = signal, let sc = scale, sc > 1 else { feedback = missing; return }
-        let x = normalized(s, sc)
+        let x = normalized(Double(s), sc)
         let range = maxV - minV
         guard range >= minRange else { feedback = "Hazır, başla"; return }
         let pos = (x - minV) / range
@@ -154,9 +154,9 @@ final class RepEngine {
         }
     }
 
-    private func twist(_ signal: Double?, scale: Double?) {
+    private func twist(_ signal: CGFloat?, scale: Double?) {
         guard let s = signal, let sc = scale, sc > 1 else { feedback = "Ellerin ve kalçan görünsün"; return }
-        let x = normalized(s, sc)
+        let x = normalized(Double(s), sc)
         let range = maxV - minV
         guard range >= 0.4 else { feedback = "Hazır, başla"; return }
         let pos = (x - minV) / range

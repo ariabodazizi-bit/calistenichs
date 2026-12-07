@@ -20,7 +20,7 @@ jobs:
           xcodebuild -project Calistenichs.xcodeproj -scheme Calistenichs -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Calistenichs.app
+          test -f build/Build/Products/Release-iphoneos/Calistenichs.app/Calistenichs || { grep -E "error:" build.log | head -40; exit 1; }
       - name: Package IPA
         run: |
           mkdir Payload
