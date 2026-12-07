@@ -133,7 +133,7 @@ final class RepEngine {
     private func normalized(_ s: Double, _ scale: Double) -> Double {
         scaleS = scaleS.map { $0 * 0.9 + scale * 0.1 } ?? scale
         let v = s / max(scaleS!, 1)
-        smoothed = smoothed.map { $0 * 0.6 + v * 0.4 } ?? v
+        smoothed = smoothed.map { $0 * 0.3 + v * 0.7 } ?? v
         let x = smoothed!
         minV = min(minV, x); maxV = max(maxV, x)
         minV += (x - minV) * 0.002; maxV -= (maxV - x) * 0.002
@@ -147,8 +147,8 @@ final class RepEngine {
         guard range >= minRange else { feedback = "Hazır, başla"; return }
         let pos = (x - minV) / range
         let start = startHigh ? pos : 1 - pos
-        if start < 0.3 { reachedFar = true; feedback = "İyi, geri dön" }
-        else if start > 0.75 {
+        if start < 0.38 { reachedFar = true; feedback = "İyi, geri dön" }
+        else if start > 0.62 {
             if reachedFar { reps += 1; reachedFar = false }
             feedback = "Devam"
         }
