@@ -20,6 +20,11 @@ final class RepEngine {
     private var maxV = -Double.greatestFiniteMagnitude
     private var reachedFar = false
     private var lastSide = 0
+    /// Bir tekrarın sayılması için gereken minimum hareket açıklığı (tam formun %70'i)
+    static let minROM = 0.7
+    private var cycleMin = Double.greatestFiniteMagnitude
+    private var cycleMax = -Double.greatestFiniteMagnitude
+    private var romRefMax: Double = 0
     private var lastTime: Double?
     private var size = CGSize(width: 1, height: 1)
 
@@ -62,9 +67,16 @@ final class RepEngine {
             var upper: Double = 0
             if let s = ls, let e = p(f, .leftElbow) { upper = max(upper, dist(s, e)) }
             if let s = rs, let e = p(f, .rightElbow) { upper = max(upper, dist(s, e)) }
-            adaptive(sh?.y, scale: max(shoulderW ?? 0, upper), startHigh: true, minRange: 0.3, missing: "Omuzların görünsün")
+            romRefMax = max(romRefMax, upper)
+            adaptive(sh?.y, scale: max(shoulderW ?? 0, upper), startHigh: true, minRange: 0.3, missing: "Omuzların görünsün",
+                     romRef: romRefMax > 1 ? romRefMax : nil)
         case .squat:
-            adaptive(hip?.y, scale: torso, startHigh: true, minRange: 0.35, missing: "Tüm vücudun görünsün")
+            var thigh: Double = 0
+            if let h = lh, let k = p(f, .leftKnee) { thigh = max(thigh, dist(h, k)) }
+            if let h = rh, let k = p(f, .rightKnee) { thigh = max(thigh, dist(h, k)) }
+            romRefMax = max(romRefMax, thigh)
+            adaptive(hip?.y, scale: torso, startHigh: true, minRange: 0.35, missing: "Tüm vücudun görünsün",
+                     romRef: romRefMax > 1 ? romRefMax : nil)
         case .calfRaise:
             adaptive((p(f, .nose) ?? neck)?.y, scale: torso, startHigh: false, minRange: 0.06, missing: "Başın ve gövden görünsün")
         case .crunch:
@@ -104,12 +116,19 @@ final class RepEngine {
             if let n = p(f, .nose) { headHigh = n.y >= wy - 0.25 * shoulderW }
             else if let n = p(f, .neck) { headHigh = n.y >= wy - 0.6 * shoulderW }
         }
-        if elbow < 110 && headHigh {
-            reachedFar = true; feedback = "Yukarıda ✅ şimdi kolları tam aç"
-        } else if elbow > 145 {
-            if reachedFar { reps += 1; reachedFar = false; feedback = "Sayıldı ✅" }
-            else if feedback != "Sayıldı ✅" { feedback = "Asılı. Çek!" }
-        } else if elbow < 100 { feedback = "Çeneni bara çıkar" }
+        _ = headHigh
+        cycleMin = min(cycleMin, elbow); cycleMax = max(cycleMax, elbow)
+        if elbow < 110 {
+            reachedFar = true; feedback = "Yukarı ✅ şimdi kolları aç"
+        } else if elbow > 140 {
+            if reachedFar {
+                reachedFar = false
+                let pct = (cycleMax - cycleMin) / 120
+                if pct >= Self.minROM { reps += 1; feedback = "Sayıldı ✅ (%\(min(100, Int(pct * 100))))" }
+                else { feedback = "Yarım tekrar (%\(Int(pct * 100))) sayılmadı ❌" }
+                cycleMin = elbow; cycleMax = elbow
+            } else if !feedback.hasPrefix("Sayıldı") && !feedback.hasPrefix("Yarım") { feedback = "Asılı. Çek!" }
+        }
     }
 
     private func updateGrip(_ f: PoseFrame, midX: CGFloat?, shoulderY: CGFloat?) {
@@ -140,8 +159,9 @@ final class RepEngine {
         return x
     }
 
-    private func adaptive(_ signal: CGFloat?, scale: Double?, startHigh: Bool, minRange: Double, missing: String) {
+    private func adaptive(_ signal: CGFloat?, scale: Double?, startHigh: Bool, minRange: Double, missing: String, romRef: Double? = nil) {
         guard let s = signal, let sc = scale, sc > 1 else { feedback = missing; return }
+        cycleMin = min(cycleMin, Double(s)); cycleMax = max(cycleMax, Double(s))
         let x = normalized(Double(s), sc)
         let range = maxV - minV
         guard range >= minRange else { feedback = "Hazır, başla"; return }
@@ -149,8 +169,15 @@ final class RepEngine {
         let start = startHigh ? pos : 1 - pos
         if start < 0.38 { reachedFar = true; feedback = "İyi, geri dön" }
         else if start > 0.62 {
-            if reachedFar { reps += 1; reachedFar = false }
-            feedback = "Devam"
+            if reachedFar {
+                reachedFar = false
+                if let ref = romRef {
+                    let pct = (cycleMax - cycleMin) / ref
+                    if pct >= Self.minROM { reps += 1; feedback = "Sayıldı ✅ (%\(min(100, Int(pct * 100))))" }
+                    else { feedback = "Yarım tekrar (%\(Int(pct * 100))) sayılmadı ❌" }
+                } else { reps += 1; feedback = "Devam" }
+                cycleMin = Double(s); cycleMax = Double(s)
+            } else if romRef == nil { feedback = "Devam" }
         }
     }
 
