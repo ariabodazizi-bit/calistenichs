@@ -15,6 +15,7 @@ struct LockStatus {
     let isLocked: Bool
     let yesterdayComplete: Bool
     let todayComplete: Bool
+    var isTest = false
 }
 
 enum GoalEngine {
@@ -42,7 +43,9 @@ enum GoalEngine {
         let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: now))!
         let y = isDayComplete(all, entries: entries, day: yesterday, requireVideo: requireVideo)
         let t = isDayComplete(all, entries: entries, day: now, requireVideo: true)
-        return LockStatus(isLocked: !y && !t, yesterdayComplete: y, todayComplete: t)
+        let real = !y && !t
+        let test = (AppSettings.testLockUntil ?? .distantPast) > now
+        return LockStatus(isLocked: real || test, yesterdayComplete: y, todayComplete: t, isTest: test && !real)
     }
 
     @MainActor static func currentStatus(_ ctx: ModelContext) -> LockStatus {

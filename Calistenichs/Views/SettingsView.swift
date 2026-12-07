@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showExport = false
     @State private var showImport = false
     @State private var message: String?
+    @State private var tick = 0
 
     var body: some View {
         LockReader { status in
@@ -21,9 +22,21 @@ struct SettingsView: View {
                         Toggle("Barfiks/chin-up tutuş kontrolü zorunlu", isOn: $strictGrip)
                         Stepper("Videoları \(keepVideoDays) gün sakla", value: $keepVideoDays, in: 1...60)
                     } footer: {
-                        if status.isLocked { Text("Kilitliyken bu ayarlar değiştirilemez.").foregroundStyle(.red) }
+                        if status.isLocked && !status.isTest { Text("Kilitliyken bu ayarlar değiştirilemez.").foregroundStyle(.red) }
                     }
-                    .disabled(status.isLocked)
+                    .disabled(status.isLocked && !status.isTest)
+
+                    Section("Kilidi test et") {
+                        if status.isTest {
+                            Text("Test kilidi AKTİF. Şimdi TikTok/Instagram/YouTube'u aç: buraya atılman gerekiyor.").foregroundStyle(.orange)
+                            Button("Testi bitir") { AppSettings.testLockUntil = nil; tick += 1 }
+                        } else {
+                            Button("Kilidi 3 dakika test et") { AppSettings.testLockUntil = Date().addingTimeInterval(180); tick += 1 }
+                            Text("Kestirmeler otomasyonunun çalışıp çalışmadığını görmek için. 3 dakika sonra kendiliğinden kapanır.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("Kamerayı denemek için: Bugün > bir hareketin kamera tuşu > kaydet > sonuçta 'Sil' de. Hiçbir şey kaydedilmez.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .id(tick)
 
                     Section("TikTok / Instagram / YouTube engelleme kurulumu") {
                         Text("""
@@ -40,7 +53,7 @@ struct SettingsView: View {
                         Button("Yedeği dışa aktar (Dosyalar)") {
                             exportDoc = BackupDocument(data: Backup.export(ctx)); showExport = true
                         }
-                        Button("Yedekten geri yükle") { showImport = true }.disabled(status.isLocked)
+                        Button("Yedekten geri yükle") { showImport = true }.disabled(status.isLocked && !status.isTest)
                         Text("Videolar yedeğe dahil değil. Uygulama içi dosyalar 'Dosyalar > iPhone'umda > Kalistenik' altında da görünür.").font(.caption).foregroundStyle(.secondary)
                     }
                 }

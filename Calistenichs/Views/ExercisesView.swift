@@ -9,7 +9,7 @@ struct ExercisesView: View {
     @State private var showNew = false
 
     var body: some View {
-        let locked = GoalEngine.lockStatus(exercises, entries: entries, requireVideo: requireVideo).isLocked
+        let locked = GoalEngine.lockStatus(exercises, entries: entries, requireVideo: requireVideo).isLocked && AppSettings.testLockUntil.map { $0 < Date() } ?? true
         NavigationStack {
             List {
                 if locked {

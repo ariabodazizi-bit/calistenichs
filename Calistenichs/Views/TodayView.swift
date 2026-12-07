@@ -53,7 +53,7 @@ struct LockBanner: View {
                 .font(.title).foregroundStyle(status.isLocked ? Color.red : Color.green)
             VStack(alignment: .leading, spacing: 4) {
                 if status.isLocked {
-                    Text("TikTok, Instagram, YouTube KİLİTLİ").bold()
+                    Text(status.isTest ? "TEST KİLİDİ (3 dk)" : "TikTok, Instagram, YouTube KİLİTLİ").bold()
                     Text("Dünkü hedefi kaçırdın. Bugünkü hedeflerin hepsini videoyla tamamlayınca açılır.").font(.caption)
                 } else if status.todayComplete {
                     Text("Bugün tamam! 💪").bold()

@@ -19,5 +19,9 @@ enum AppData {
 enum AppSettings {
     static var requireVideo: Bool { UserDefaults.standard.object(forKey: "requireVideo") as? Bool ?? true }
     static var strictGrip: Bool { UserDefaults.standard.object(forKey: "strictGrip") as? Bool ?? true }
+    static var testLockUntil: Date? {
+        get { UserDefaults.standard.object(forKey: "testLockUntil") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "testLockUntil") }
+    }
     static var keepVideoDays: Int { UserDefaults.standard.object(forKey: "keepVideoDays") as? Int ?? 7 }
 }
