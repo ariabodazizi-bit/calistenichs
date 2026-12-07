@@ -81,7 +81,7 @@ final class Exercise {
     var effectiveGoal: Int { max(dailyGoal, counter.minimumGoal) }
     func isScheduled(on day: Date) -> Bool {
         if counter.isMandatory { return true }
-        weekdays.contains(Calendar.current.component(.weekday, from: day))
+        return weekdays.contains(Calendar.current.component(.weekday, from: day))
     }
 }
 
