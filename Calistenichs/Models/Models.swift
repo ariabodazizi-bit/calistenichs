@@ -25,6 +25,11 @@ enum CounterType: String, CaseIterable, Identifiable, Codable {
         case .calfRaise: return "Calf raise"
         }
     }
+    /// Zorunlu günlük minimum (kilit için)
+    var minimumGoal: Int {
+        switch self { case .pushUp: return 30; case .pullUp: return 10; default: return 1 }
+    }
+    var isMandatory: Bool { minimumGoal > 1 }
     var defaultUnit: MeasureUnit { self == .plank ? .seconds : .reps }
     var cameraTip: String {
         switch self {
@@ -73,7 +78,9 @@ final class Exercise {
         get { Set(weekdaysRaw.compactMap { Int(String($0)) }) }
         set { weekdaysRaw = newValue.sorted().map(String.init).joined() }
     }
+    var effectiveGoal: Int { max(dailyGoal, counter.minimumGoal) }
     func isScheduled(on day: Date) -> Bool {
+        if counter.isMandatory { return true }
         weekdays.contains(Calendar.current.component(.weekday, from: day))
     }
 }
@@ -100,8 +107,8 @@ final class LogEntry {
 enum Seed {
     static func defaults() -> [Exercise] {
         [
-            Exercise(name: "Barfiks", counter: .pullUp, goal: 5, active: true, order: 0),
-            Exercise(name: "Şınav", counter: .pushUp, goal: 20, active: true, order: 1),
+            Exercise(name: "Barfiks", counter: .pullUp, goal: 10, active: true, order: 0),
+            Exercise(name: "Şınav", counter: .pushUp, goal: 30, active: true, order: 1),
             Exercise(name: "Chin-up", counter: .chinUp, goal: 5, active: false, order: 2),
             Exercise(name: "Mekik", counter: .crunch, goal: 20, active: false, order: 3),
             Exercise(name: "Leg raise", counter: .legRaise, goal: 15, active: false, order: 4),

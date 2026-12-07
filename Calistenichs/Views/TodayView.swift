@@ -80,8 +80,8 @@ struct ExerciseRow: View {
                     Text(ex.name).font(.headline)
                     if progress.isComplete(requireVideo) { Image(systemName: "checkmark.seal.fill").foregroundStyle(.green) }
                 }
-                ProgressView(value: min(Double(done), Double(ex.dailyGoal)), total: Double(max(ex.dailyGoal, 1)))
-                Text("\(formatAmount(done, ex.unit)) / \(formatAmount(ex.dailyGoal, ex.unit))"
+                ProgressView(value: min(Double(done), Double(ex.effectiveGoal)), total: Double(max(ex.effectiveGoal, 1)))
+                Text("\(formatAmount(done, ex.unit)) / \(formatAmount(ex.effectiveGoal, ex.unit))"
                      + (requireVideo && progress.total > progress.verified ? "  (videosuz: \(progress.total - progress.verified))" : ""))
                     .font(.caption).foregroundStyle(.secondary)
             }

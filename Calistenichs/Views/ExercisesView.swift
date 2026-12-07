@@ -20,7 +20,7 @@ struct ExercisesView: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(ex.name).font(.headline)
-                                Text("Hedef: \(formatAmount(ex.dailyGoal, ex.unit)) · \(ex.counter == .none ? "elle sayım" : "otomatik sayım")")
+                                Text("Hedef: \(formatAmount(ex.effectiveGoal, ex.unit))\(ex.counter.isMandatory ? " · zorunlu" : "") · \(ex.counter == .none ? "elle sayım" : "otomatik sayım")")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -29,7 +29,7 @@ struct ExercisesView: View {
                         }
                     }
                 }
-                .onDelete { idx in idx.map { exercises[$0] }.forEach { ctx.delete($0) }; try? ctx.save() }
+                .onDelete { idx in idx.map { exercises[$0] }.filter { !$0.counter.isMandatory }.forEach { ctx.delete($0) }; try? ctx.save() }
                 .onMove { from, to in
                     var arr = exercises; arr.move(fromOffsets: from, toOffset: to)
                     for (i, e) in arr.enumerated() { e.sortOrder = i }
@@ -70,14 +70,20 @@ struct ExerciseEditView: View {
                 Picker("Otomatik sayma", selection: $counter) {
                     ForEach(CounterType.allCases) { Text($0.label).tag($0) }
                 }
+                .disabled(exercise?.counter.isMandatory == true)
                 .onChange(of: counter) { _, c in if c != .none { unit = c.defaultUnit } }
                 if counter == .none {
                     Picker("Ölçü", selection: $unit) { ForEach(MeasureUnit.allCases) { Text($0.label).tag($0) } }
                 }
             }
             Section("Günlük hedef") {
-                Stepper(formatAmount(goal, unit), value: $goal, in: 1...2000, step: unit == .seconds ? 5 : 1)
-                Toggle("Aktif", isOn: $active)
+                Stepper(formatAmount(goal, unit), value: $goal, in: counter.minimumGoal...2000, step: unit == .seconds ? 5 : 1)
+                    .onChange(of: counter) { _, c in goal = max(goal, c.minimumGoal) }
+                if counter.isMandatory {
+                    Text("Zorunlu hareket: her gün en az \(counter.minimumGoal). Kapatılamaz.").font(.caption).foregroundStyle(.orange)
+                } else {
+                    Toggle("Aktif", isOn: $active)
+                }
             }
             Section("Hangi günler") {
                 HStack {
@@ -103,7 +109,7 @@ struct ExerciseEditView: View {
         .onAppear {
             guard !loaded, let e = exercise else { return }
             loaded = true
-            name = e.name; counter = e.counter; unit = e.unit; goal = e.dailyGoal; active = e.isActive; days = e.weekdays
+            name = e.name; counter = e.counter; unit = e.unit; goal = e.effectiveGoal; active = e.isActive; days = e.weekdays
         }
     }
 
@@ -113,7 +119,7 @@ struct ExerciseEditView: View {
             ctx.insert(n); return n
         }()
         e.name = name; e.counter = counter; e.unit = counter == .none ? unit : counter.defaultUnit
-        e.dailyGoal = goal; e.isActive = active; e.weekdays = days
+        e.dailyGoal = max(goal, counter.minimumGoal); e.isActive = active; e.weekdays = days
         try? ctx.save()
         dismiss()
     }

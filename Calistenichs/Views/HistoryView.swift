@@ -44,7 +44,7 @@ struct DayDetailView: View {
                     HStack {
                         Text(ex.name)
                         Spacer()
-                        Text("\(formatAmount(p.counted(requireVideo), ex.unit)) / \(formatAmount(ex.dailyGoal, ex.unit))")
+                        Text("\(formatAmount(p.counted(requireVideo), ex.unit)) / \(formatAmount(ex.effectiveGoal, ex.unit))")
                         Image(systemName: p.isComplete(requireVideo) ? "checkmark" : "xmark").foregroundStyle(p.isComplete(requireVideo) ? Color.green : Color.red)
                     }
                 }

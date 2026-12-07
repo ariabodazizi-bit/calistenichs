@@ -19,6 +19,10 @@ struct RootView: View {
                 try? ctx.save()
                 UserDefaults.standard.set(true, forKey: "seeded")
             }
+            for c in [CounterType.pullUp, .pushUp] where !exercises.contains(where: { $0.counter == c }) {
+                if let e = Seed.defaults().first(where: { $0.counter == c }) { ctx.insert(e) }
+            }
+            try? ctx.save()
             Reminders.requestPermission()
             refresh()
         }

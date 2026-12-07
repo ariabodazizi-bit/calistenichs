@@ -8,7 +8,7 @@ struct ExerciseProgress: Identifiable {
     let verified: Int
     var id: UUID { exercise.id }
     func counted(_ requireVideo: Bool) -> Int { requireVideo ? verified : total }
-    func isComplete(_ requireVideo: Bool) -> Bool { counted(requireVideo) >= exercise.dailyGoal }
+    func isComplete(_ requireVideo: Bool) -> Bool { counted(requireVideo) >= exercise.effectiveGoal }
 }
 
 struct LockStatus {
@@ -23,7 +23,7 @@ enum GoalEngine {
 
     static func scheduled(_ all: [Exercise], on day: Date) -> [Exercise] {
         let d = cal.startOfDay(for: day)
-        return all.filter { $0.isActive && $0.isScheduled(on: d) && cal.startOfDay(for: $0.createdAt) <= d }
+        return all.filter { ($0.isActive || $0.counter.isMandatory) && $0.isScheduled(on: d) && cal.startOfDay(for: $0.createdAt) <= d }
             .sorted { $0.sortOrder < $1.sortOrder }
     }
 
