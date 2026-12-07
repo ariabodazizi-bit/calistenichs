@@ -1,0 +1,29 @@
+name: Calistenichs
+options:
+  bundleIdPrefix: com.ariabod
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Calistenichs:
+    type: application
+    platform: iOS
+    sources: [Calistenichs]
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: Kalistenik
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: Hareketlerini video ile kaydedip tekrarları saymak için kamera gerekli.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ariabod.calistenichs
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
