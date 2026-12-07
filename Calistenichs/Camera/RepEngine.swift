@@ -104,9 +104,9 @@ final class RepEngine {
             if let n = p(f, .nose) { headHigh = n.y >= wy - 0.25 * shoulderW }
             else if let n = p(f, .neck) { headHigh = n.y >= wy - 0.6 * shoulderW }
         }
-        if elbow < 100 && headHigh {
+        if elbow < 110 && headHigh {
             reachedFar = true; feedback = "Yukarıda ✅ şimdi kolları tam aç"
-        } else if elbow > 150 {
+        } else if elbow > 145 {
             if reachedFar { reps += 1; reachedFar = false; feedback = "Sayıldı ✅" }
             else if feedback != "Sayıldı ✅" { feedback = "Asılı. Çek!" }
         } else if elbow < 100 { feedback = "Çeneni bara çıkar" }
@@ -160,7 +160,7 @@ final class RepEngine {
         let range = maxV - minV
         guard range >= 0.4 else { feedback = "Hazır, başla"; return }
         let pos = (x - minV) / range
-        let side = pos > 0.8 ? 1 : (pos < 0.2 ? -1 : 0)
+        let side = pos > 0.7 ? 1 : (pos < 0.3 ? -1 : 0)
         if side != 0 && side != lastSide { reps += 1; lastSide = side; feedback = side > 0 ? "Sağ ✅" : "Sol ✅" }
     }
 
