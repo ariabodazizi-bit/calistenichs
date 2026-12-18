@@ -327,12 +327,21 @@ struct HistoryView: View {
         return u
     }
 
+    var summaryURL: URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("rutin-ozet.md")
+        try? store.claudeSummary().write(to: u, atomically: true, encoding: .utf8)
+        return u
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 ForEach(weeks, id: \.self) { w in
                     WeekCard(start: w)
                 }
+                Section {
+                    ShareLink(item: summaryURL) { Label("Claude'a gönder (özet)", systemImage: "sparkles") }
+                } header: { Text("Claude") } footer: { Text("Kestirmeler otomasyonu bu özeti her gece Google Drive'a kaydedebilir, Claude da oradan okur.") }
                 Section("Yedek") {
                     ShareLink(item: exportURL) { Label("Yedeği dışa aktar", systemImage: "square.and.arrow.up") }
                     Button { importing = true } label: { Label("Yedekten geri yükle", systemImage: "square.and.arrow.down") }
