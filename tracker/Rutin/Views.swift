@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @main
 struct TenApp: App {
     @StateObject private var store = Store()
+    @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -19,6 +20,11 @@ struct TenApp: App {
             .preferredColorScheme(.dark)
             .environmentObject(store)
             .onAppear { Store.scheduleReminders() }
+            .onReceive(store.$data.dropFirst()) { _ in GitHubSync.shared.schedule(store) }
+            .onChange(of: phase) { _, p in
+                if p == .active { GitHubSync.shared.schedule(store, delay: 1) }
+                if p == .background { GitHubSync.shared.syncInBackground(store) }
+            }
         }
     }
 }
@@ -611,6 +617,8 @@ struct HistoryView: View {
     @EnvironmentObject var store: Store
     @State private var importing = false
     @State private var msg: String?
+    @State private var showSync = false
+    @ObservedObject private var sync = GitHubSync.shared
 
     var weeks: [Date] {
         let s = Day.weekStart(Date())
@@ -682,8 +690,21 @@ struct HistoryView: View {
             SectionTitle(text: "Claude")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
+                    Button { showSync = true } label: {
+                        HStack {
+                            Label(sync.isConfigured ? "Auto-sync on" : "Set up auto-sync", systemImage: sync.isConfigured ? "checkmark.icloud.fill" : "icloud.and.arrow.up")
+                                .font(.headline).foregroundStyle(sync.isConfigured ? Theme.cyan : Category.claude.color)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain)
+                    if sync.isConfigured {
+                        Text(sync.status.isEmpty ? (sync.lastSync.map { "Last sync \($0.formatted(date: .omitted, time: .shortened))" } ?? "Waiting…") : sync.status)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider().overlay(Color.white.opacity(0.1))
                     ShareLink(item: summaryURL) { Label("Send summary to Claude", systemImage: "sparkles").font(.headline).foregroundStyle(Category.claude.color) }
-                    Text("Share it to the Claude app, or let a Shortcuts automation save it to Google Drive every night so Claude can read it with the Drive connector.").font(.caption).foregroundStyle(.secondary)
+                    Text("Auto-sync uploads your summary to your private GitHub repo whenever something changes, so Claude can read it. You can also share it by hand.").font(.caption).foregroundStyle(.secondary)
                 }
             }
 
@@ -696,6 +717,7 @@ struct HistoryView: View {
                 }
             }
         }
+        .sheet(isPresented: $showSync) { SyncSettingsView() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
             do {
                 let u = try r.get()
