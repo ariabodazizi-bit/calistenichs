@@ -11,9 +11,9 @@ targets:
     info:
       path: Support/Info.plist
       properties:
-        CFBundleDisplayName: Rutin
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleDisplayName: "10/10"
+        CFBundleShortVersionString: "2.0"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
@@ -22,6 +22,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ariabod.rutin
         SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"

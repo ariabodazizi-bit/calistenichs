@@ -1,154 +1,340 @@
 import SwiftUI
+import Charts
 import UniformTypeIdentifiers
 
 @main
-struct RutinApp: App {
+struct TenApp: App {
     @StateObject private var store = Store()
     var body: some Scene {
         WindowGroup {
             TabView {
-                TodayView().tabItem { Label("Bugün", systemImage: "checklist") }
-                ProgramView().tabItem { Label("Program", systemImage: "calendar") }
-                SessionView(kind: .language).tabItem { Label("Dil", systemImage: Category.language.icon) }
-                SessionView(kind: .physics).tabItem { Label("Fizik", systemImage: Category.physics.icon) }
-                HistoryView().tabItem { Label("Geçmiş", systemImage: "chart.bar.fill") }
+                TodayView().tabItem { Label("Today", systemImage: "sun.max.fill") }
+                ProgramView().tabItem { Label("Plan", systemImage: "calendar") }
+                SessionView(kind: .language).tabItem { Label("Language", systemImage: Category.language.icon) }
+                SessionView(kind: .physics).tabItem { Label("Physics", systemImage: Category.physics.icon) }
+                HistoryView().tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }
             }
+            .tint(Theme.violet)
+            .fontDesign(.rounded)
+            .preferredColorScheme(.dark)
             .environmentObject(store)
             .onAppear { Store.scheduleReminders() }
         }
     }
 }
 
-// MARK: - Ortak
+// MARK: - Theme
 
-struct RatingPicker: View {
-    @Binding var value: Int?
+enum Theme {
+    static let pink = Color(hex: 0xFF5FA2)
+    static let violet = Color(hex: 0xA77BFF)
+    static let cyan = Color(hex: 0x4CD4FF)
+    static let accent = LinearGradient(colors: [pink, violet, cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let ring = AngularGradient(colors: [pink, violet, cyan, pink], center: .center)
+}
+
+struct Backdrop: View {
     var body: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-        LazyVGrid(columns: cols, spacing: 6) {
-            ForEach(1...10, id: \.self) { n in
-                Button { value = (value == n ? nil : n) } label: {
-                    Text("\(n)").font(.headline).frame(maxWidth: .infinity, minHeight: 38)
-                        .background(value == n ? color(n) : Color.secondary.opacity(0.15))
-                        .foregroundStyle(value == n ? .white : .primary)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(.plain)
-            }
-        }.padding(.vertical, 4)
+        ZStack {
+            LinearGradient(colors: [Color(hex: 0x06060B), Color(hex: 0x100A22), Color(hex: 0x07131F)], startPoint: .top, endPoint: .bottom)
+            Circle().fill(Theme.pink.opacity(0.22)).frame(width: 320).blur(radius: 110).offset(x: -140, y: -320)
+            Circle().fill(Theme.cyan.opacity(0.16)).frame(width: 300).blur(radius: 120).offset(x: 160, y: 260)
+            Circle().fill(Theme.violet.opacity(0.18)).frame(width: 260).blur(radius: 110).offset(x: 140, y: -120)
+        }.ignoresSafeArea()
     }
-    func color(_ n: Int) -> Color { n <= 3 ? .red : n <= 6 ? .orange : n <= 8 ? .blue : .green }
+}
+
+struct Card<Content: View>: View {
+    var padding: CGFloat = 16
+    @ViewBuilder var content: Content
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
+    }
+}
+
+struct Screen<Content: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var content: Content
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("10/10").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+                        Text(title).font(.system(size: 34, weight: .bold, design: .rounded))
+                        if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                    }.padding(.top, 8)
+                    content
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 30)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View { Text(text.uppercased()).font(.caption.weight(.bold)).tracking(1.2).foregroundStyle(.secondary).padding(.top, 6) }
+}
+
+struct Chip: View {
+    let text: String
+    var selected = false
+    var color: Color = Theme.violet
+    var body: some View {
+        Text(text).font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Capsule().fill(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white.opacity(0.08))))
+            .overlay(Capsule().stroke(selected ? Color.clear : color.opacity(0.35), lineWidth: 1))
+            .foregroundStyle(.white)
+    }
+}
+
+struct GlowIcon: View {
+    let category: Category
+    var size: CGFloat = 40
+    var body: some View {
+        Image(systemName: category.icon)
+            .font(.system(size: size * 0.45, weight: .semibold))
+            .foregroundStyle(category.color)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: size * 0.32, style: .continuous).fill(category.color.opacity(0.16)))
+            .shadow(color: category.color.opacity(0.5), radius: 8)
+    }
 }
 
 struct Ring: View {
     var value: Double
-    var color: Color = .accentColor
+    var lineWidth: CGFloat = 12
+    var color: Color? = nil
     var body: some View {
         ZStack {
-            Circle().stroke(color.opacity(0.2), lineWidth: 10)
-            Circle().trim(from: 0, to: min(1, value)).stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(-90))
-            Text("%\(Int(min(1, value) * 100))").font(.headline)
+            Circle().stroke(Color.white.opacity(0.08), lineWidth: lineWidth)
+            Circle().trim(from: 0, to: max(0.001, min(1, value)))
+                .stroke(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(Theme.ring), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: (color ?? Theme.violet).opacity(0.6), radius: 8)
+                .animation(.spring(duration: 0.6), value: value)
         }
     }
 }
 
-func fmtMin(_ m: Int) -> String { m >= 60 ? "\(m / 60) sa \(m % 60) dk" : "\(m) dk" }
+struct Bar: View {
+    var value: Double
+    var color: Color
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.08))
+                Capsule().fill(LinearGradient(colors: [color.opacity(0.7), color], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(6, g.size.width * min(1, value)))
+                    .shadow(color: color.opacity(0.6), radius: 4)
+            }
+        }.frame(height: 6).animation(.spring(duration: 0.5), value: value)
+    }
+}
 
-// MARK: - Bugün
+func mood(_ n: Int) -> String {
+    switch n {
+    case ...2: "💀"
+    case 3...4: "😮‍💨"
+    case 5...6: "😐"
+    case 7...8: "🙂"
+    case 9: "🔥"
+    default: "👑"
+    }
+}
+
+struct RatingPicker: View {
+    @Binding var value: Int?
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(value.map { "\($0)/10" } ?? "–/10").font(.system(size: 40, weight: .heavy, design: .rounded)).foregroundStyle(Theme.accent)
+                Spacer()
+                Text(value.map(mood) ?? "🫥").font(.system(size: 40))
+            }
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 8), count: 5)
+            LazyVGrid(columns: cols, spacing: 8) {
+                ForEach(1...10, id: \.self) { n in
+                    Button { value = (value == n ? nil : n) } label: {
+                        Text("\(n)").font(.headline).frame(maxWidth: .infinity, minHeight: 42)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(value == n ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white.opacity(0.07))))
+                            .foregroundStyle(.white)
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: value)
+    }
+}
+
+func fmtMin(_ m: Int) -> String { m >= 60 ? (m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m") : "\(m)m" }
+
+struct NoteField: View {
+    let placeholder: String
+    @Binding var text: String
+    var body: some View {
+        TextField(placeholder, text: $text, axis: .vertical)
+            .lineLimit(1...4)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+}
+
+// MARK: - Today
 
 struct TodayView: View {
     @EnvironmentObject var store: Store
     var body: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                let today = ctx.date
-                List {
-                    Section {
-                        HStack(spacing: 16) {
-                            Ring(value: store.progress(today)).frame(width: 80, height: 80)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(Day.pretty(today)).font(.headline)
-                                if Day.isRest(today) { Text("Dinlenme günü 🌴").foregroundStyle(.secondary) }
-                                else {
-                                    let items = store.plan(for: today)
-                                    Text("\(items.filter { store.isDone($0, on: today) }.count)/\(items.count) görev tamam").foregroundStyle(.secondary)
-                                }
-                            }
-                        }.padding(.vertical, 4)
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let today = ctx.date
+            let items = store.plan(for: today)
+            let doneCount = items.filter { store.isDone($0, on: today) }.count
+            Screen(title: Day.name(Day.weekday(today)), subtitle: today.formatted(.dateTime.month(.wide).day())) {
+                hero(today, items: items, doneCount: doneCount)
+                if Day.isRest(today) {
+                    Card {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("🌙  Rest day").font(.title2.bold())
+                            Text("Friday is for recovery. No tasks, no ratings. Recharge and come back strong tomorrow.").foregroundStyle(.secondary)
+                        }
                     }
-                    if Day.isRest(today) {
-                        Section { Text("Cuma senin dinlenme günün. Görev yok, puan yok. İyi dinlen!") }
-                    } else {
-                        Section("Görevler") {
-                            let items = store.plan(for: today)
-                            if items.isEmpty { Text("Bugün için program yok. Program sekmesinden ekle.").foregroundStyle(.secondary) }
-                            ForEach(items) { TaskRow(item: $0, day: today) }
-                        }
-                        Section("Günün puanı") {
+                } else {
+                    SectionTitle(text: "Today's plan")
+                    if items.isEmpty {
+                        Card { Text("Nothing planned. Add tasks in the Plan tab.").foregroundStyle(.secondary) }
+                    }
+                    ForEach(items) { TaskCard(item: $0, day: today) }
+                    SectionTitle(text: "Rate your day")
+                    Card {
+                        VStack(spacing: 12) {
                             RatingPicker(value: Binding(get: { store.log(today).rating }, set: { v in store.updateLog(today) { $0.rating = v } }))
-                            TextField("Not (isteğe bağlı)", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }), axis: .vertical)
+                            NoteField(placeholder: "How did it go? (optional)", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }))
                         }
-                        if Day.weekday(today) == 5 {
-                            WeekRatingSection(date: today)
-                        }
+                    }
+                    if Day.weekday(today) == 5 {
+                        SectionTitle(text: "Rate your week")
+                        WeekRatingCard(date: today)
                     }
                 }
-                .navigationTitle("Bugün")
+            }
+            .sensoryFeedback(.success, trigger: doneCount)
+        }
+    }
+
+    func hero(_ today: Date, items: [PlanItem], doneCount: Int) -> some View {
+        Card(padding: 20) {
+            HStack(spacing: 20) {
+                ZStack {
+                    Ring(value: store.progress(today), lineWidth: 14)
+                    VStack(spacing: 0) {
+                        Text("\(Int(store.progress(today) * 100))").font(.system(size: 30, weight: .heavy, design: .rounded))
+                        Text("%").font(.caption2.bold()).foregroundStyle(.secondary)
+                    }
+                }.frame(width: 104, height: 104)
+                VStack(alignment: .leading, spacing: 10) {
+                    stat("flame.fill", Color(hex: 0xFF7A45), "\(store.streak()) day streak")
+                    stat("checkmark.seal.fill", Theme.cyan, Day.isRest(today) ? "Rest day" : "\(doneCount)/\(items.count) tasks")
+                    stat("clock.fill", Theme.violet, "\(fmtMin(store.totalMinutes(on: today))) today")
+                }
             }
         }
     }
+
+    func stat(_ icon: String, _ c: Color, _ t: String) -> some View {
+        Label { Text(t).font(.subheadline.weight(.semibold)) } icon: { Image(systemName: icon).foregroundStyle(c) }
+    }
 }
 
-struct TaskRow: View {
+struct TaskCard: View {
     @EnvironmentObject var store: Store
     let item: PlanItem
     let day: Date
     var body: some View {
         let done = store.isDone(item, on: day)
-        HStack {
-            Image(systemName: item.category.icon).foregroundStyle(item.category.color).frame(width: 28)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).strikethrough(done)
-                if item.targetMinutes > 0 {
-                    let m = store.minutes(item, on: day)
-                    ProgressView(value: min(1, Double(m) / Double(item.targetMinutes))).tint(item.category.color)
-                    Text("\(fmtMin(m)) / \(fmtMin(item.targetMinutes))" + (item.category.isSessionBased ? " · \(item.category.title) sekmesinden" : ""))
-                        .font(.caption).foregroundStyle(.secondary)
+        let m = store.minutes(item, on: day)
+        Card(padding: 14) {
+            HStack(spacing: 14) {
+                GlowIcon(category: item.category)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(item.title).font(.headline).strikethrough(done, color: Color.white.opacity(0.5)).opacity(done ? 0.6 : 1)
+                        Spacer()
+                        if item.targetMinutes > 0 {
+                            Text("\(fmtMin(m)) / \(fmtMin(item.targetMinutes))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    if item.targetMinutes > 0 {
+                        Bar(value: Double(m) / Double(item.targetMinutes), color: item.category.color)
+                    }
+                    if item.category.isSessionBased && !done {
+                        Text("Use the \(item.category.title) tab timer").font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
+                action(done)
             }
-            Spacer()
-            if item.targetMinutes == 0 {
-                Button { store.toggle(item, on: day) } label: {
-                    Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(done ? .green : .secondary)
-                }.buttonStyle(.plain)
-            } else if !item.category.isSessionBased {
-                Menu {
-                    ForEach([5, 15, 30, 60], id: \.self) { m in Button("+\(m) dk") { store.addMinutes(item, m, on: day) } }
-                    Button("−15 dk") { store.addMinutes(item, -15, on: day) }
-                    Button("Tamamlandı") { store.addMinutes(item, max(0, item.targetMinutes - store.minutes(item, on: day)), on: day) }
-                } label: {
-                    Image(systemName: done ? "checkmark.circle.fill" : "plus.circle").font(.title2).foregroundStyle(done ? .green : item.category.color)
-                }
-            } else if done {
-                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+        }
+        .contextMenu {
+            if item.targetMinutes > 0 && !item.category.isSessionBased {
+                ForEach([5, 15, 30, 60], id: \.self) { v in Button("+\(v) min") { store.addMinutes(item, v, on: day) } }
+                Button("−15 min") { store.addMinutes(item, -15, on: day) }
+                Button("Mark complete") { store.addMinutes(item, max(0, item.targetMinutes - m), on: day) }
+                Button("Reset", role: .destructive) { store.addMinutes(item, -m, on: day) }
             }
         }
     }
+
+    @ViewBuilder func action(_ done: Bool) -> some View {
+        if item.targetMinutes == 0 {
+            Button { withAnimation(.spring) { store.toggle(item, on: day) } } label: { check(done) }.buttonStyle(.plain)
+        } else if item.category.isSessionBased {
+            if done { check(true) }
+        } else if done {
+            check(true)
+        } else {
+            Button { withAnimation(.spring) { store.addMinutes(item, 15, on: day) } } label: {
+                Text("+15").font(.subheadline.bold()).frame(width: 46, height: 36)
+                    .background(Capsule().fill(item.category.color.opacity(0.2)))
+                    .foregroundStyle(item.category.color)
+            }.buttonStyle(.plain)
+        }
+    }
+
+    func check(_ on: Bool) -> some View {
+        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 28))
+            .foregroundStyle(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white.opacity(0.3)))
+    }
 }
 
-struct WeekRatingSection: View {
+struct WeekRatingCard: View {
     @EnvironmentObject var store: Store
     let date: Date
     var body: some View {
         let k = store.weekKey(date)
-        Section("Haftanın puanı") {
-            if let a = store.weekAverage(date) { Text("Günlük puan ortalaması: \(String(format: "%.1f", a))").font(.caption).foregroundStyle(.secondary) }
-            RatingPicker(value: Binding(get: { store.data.weekRatings[k] }, set: { store.data.weekRatings[k] = $0 }))
-            TextField("Hafta notu", text: Binding(get: { store.data.weekNotes[k] ?? "" }, set: { store.data.weekNotes[k] = $0 }), axis: .vertical)
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                if let a = store.weekAverage(date) {
+                    Text("Your daily average this week: \(String(format: "%.1f", a))").font(.caption).foregroundStyle(.secondary)
+                }
+                RatingPicker(value: Binding(get: { store.data.weekRatings[k] }, set: { store.data.weekRatings[k] = $0 }))
+                NoteField(placeholder: "Week reflection", text: Binding(get: { store.data.weekNotes[k] ?? "" }, set: { store.data.weekNotes[k] = $0 }))
+            }
         }
     }
 }
 
-// MARK: - Program
+// MARK: - Plan
 
 struct ProgramView: View {
     @EnvironmentObject var store: Store
@@ -163,30 +349,52 @@ struct ProgramView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Picker("Gün", selection: $wd) {
-                    ForEach(Day.order, id: \.self) { Text(String(Day.name($0).prefix(3))).tag($0) }
-                }.pickerStyle(.segmented).listRowBackground(Color.clear)
-                Section(Day.name(wd)) {
-                    ForEach(items.wrappedValue) { it in
-                        Button { editing = it } label: {
-                            HStack {
-                                Image(systemName: it.category.icon).foregroundStyle(it.category.color).frame(width: 28)
-                                Text(it.title).foregroundStyle(.primary)
-                                Spacer()
-                                Text(it.targetMinutes > 0 ? fmtMin(it.targetMinutes) : "✓").foregroundStyle(.secondary)
+            ZStack {
+                Backdrop()
+                List {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Day.order, id: \.self) { d in
+                                    Button { withAnimation(.snappy) { wd = d } } label: { Chip(text: String(Day.name(d).prefix(3)), selected: wd == d) }
+                                        .buttonStyle(.plain)
+                                }
+                                Chip(text: "Fri 🌙", color: .gray).opacity(0.4)
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
-                    .onDelete { items.wrappedValue.remove(atOffsets: $0) }
-                    .onMove { items.wrappedValue.move(fromOffsets: $0, toOffset: $1) }
-                    Button { adding = true } label: { Label("Görev ekle", systemImage: "plus") }
+                    Section {
+                        ForEach(items.wrappedValue) { it in
+                            Button { editing = it } label: {
+                                HStack(spacing: 12) {
+                                    GlowIcon(category: it.category, size: 34)
+                                    VStack(alignment: .leading) {
+                                        Text(it.title).foregroundStyle(.white)
+                                        Text(it.category.title).font(.caption).foregroundStyle(it.category.color)
+                                    }
+                                    Spacer()
+                                    Text(it.targetMinutes > 0 ? fmtMin(it.targetMinutes) : "✓").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .onDelete { items.wrappedValue.remove(atOffsets: $0) }
+                        .onMove { items.wrappedValue.move(fromOffsets: $0, toOffset: $1) }
+                        .listRowBackground(Color.white.opacity(0.06))
+                        Button { adding = true } label: { Label("Add task", systemImage: "plus.circle.fill").foregroundStyle(Theme.accent) }
+                            .listRowBackground(Color.white.opacity(0.06))
+                    } header: {
+                        let total = items.wrappedValue.reduce(0) { $0 + $1.targetMinutes }
+                        Text("\(Day.name(wd)) · \(fmtMin(total)) planned")
+                    }
+                    Section {
+                        Button("Copy \(Day.name(wd)) to every day") { copyAlert = true }.listRowBackground(Color.white.opacity(0.06))
+                    } footer: { Text("Friday is your rest day, so it has no plan. Tap a task to edit, swipe to delete, Edit to reorder.") }
                 }
-                Section {
-                    Button("Bu günü diğer tüm günlere kopyala") { copyAlert = true }
-                } footer: { Text("Cuma dinlenme günü, programda yok.") }
+                .scrollContentBackground(.hidden)
             }
-            .navigationTitle("Haftalık program")
+            .navigationTitle("Weekly plan")
             .toolbar { EditButton() }
             .sheet(item: $editing) { it in
                 ItemEditor(item: it) { new in
@@ -196,14 +404,14 @@ struct ProgramView: View {
             .sheet(isPresented: $adding) {
                 ItemEditor(item: PlanItem(title: "", category: .sport, targetMinutes: 30)) { items.wrappedValue.append($0) }
             }
-            .alert("Diğer günlerin programı silinip bu günle değiştirilsin mi?", isPresented: $copyAlert) {
-                Button("Kopyala", role: .destructive) {
+            .alert("Replace every other day's plan with \(Day.name(wd))?", isPresented: $copyAlert) {
+                Button("Copy", role: .destructive) {
                     let src = items.wrappedValue
                     for d in Day.order where d != wd {
                         store.data.program[String(d)] = src.map { PlanItem(title: $0.title, category: $0.category, targetMinutes: $0.targetMinutes) }
                     }
                 }
-                Button("Vazgeç", role: .cancel) {}
+                Button("Cancel", role: .cancel) {}
             }
         }
     }
@@ -215,34 +423,62 @@ struct ItemEditor: View {
     var onSave: (PlanItem) -> Void
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("Görev adı", text: $item.title)
-                Picker("Kategori", selection: $item.category) {
-                    ForEach(Category.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                }
-                Stepper(item.targetMinutes == 0 ? "Hedef: sadece tik" : "Hedef: \(fmtMin(item.targetMinutes))", value: $item.targetMinutes, in: 0...600, step: 5)
-                if item.category.isSessionBased {
-                    Text("Bu görevin süresi \(item.category.title) sekmesindeki zamanlayıcıdan otomatik gelir.").font(.caption).foregroundStyle(.secondary)
+            ZStack {
+                Backdrop()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        NoteField(placeholder: "Task name", text: $item.title).font(.title3)
+                        SectionTitle(text: "Category")
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                            ForEach(Category.allCases) { c in
+                                Button { item.category = c; if item.title.isEmpty { item.title = c.title } } label: {
+                                    VStack(spacing: 6) {
+                                        GlowIcon(category: c, size: 36)
+                                        Text(c.title).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                    }
+                                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(item.category == c ? 0.14 : 0.05)))
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(item.category == c ? c.color : .clear, lineWidth: 1.5))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                        SectionTitle(text: "Target")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach([0, 15, 30, 45, 60, 90, 120, 180], id: \.self) { v in
+                                    Button { item.targetMinutes = v } label: { Chip(text: v == 0 ? "Just check" : fmtMin(v), selected: item.targetMinutes == v) }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        Card {
+                            Stepper(item.targetMinutes == 0 ? "Just a checkbox" : "Target: \(fmtMin(item.targetMinutes))", value: $item.targetMinutes, in: 0...600, step: 5)
+                        }
+                        if item.category.isSessionBased {
+                            Text("Time for this task comes automatically from the \(item.category.title) tab timer.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.padding(18)
                 }
             }
-            .navigationTitle("Görev")
+            .navigationTitle(item.title.isEmpty ? "New task" : item.title)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Kaydet") { onSave(item); dismiss() }.disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Save") { onSave(item); dismiss() }.bold().disabled(item.title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 }
 
-// MARK: - Dil / Fizik
+// MARK: - Language / Physics
 
 struct SessionView: View {
     @EnvironmentObject var store: Store
     let kind: Category
     @State private var label = ""
-    @State private var manual = 30
+    @State private var stopTick = 0
 
     var goal: Binding<Int> {
         kind == .language
@@ -251,65 +487,125 @@ struct SessionView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                let now = ctx.date
-                let todayMin = store.sessionMinutes(kind, on: now)
-                let running = store.data.timer?.kind == kind ? store.data.timer : nil
-                let live = running.map { Int(now.timeIntervalSince($0.start)) } ?? 0
-                List {
-                    Section {
-                        HStack(spacing: 16) {
-                            Ring(value: Double(todayMin * 60 + live) / Double(max(1, goal.wrappedValue) * 60), color: kind.color).frame(width: 90, height: 90)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Bugün: \(fmtMin(todayMin + live / 60))").font(.headline)
-                                Text("Hedef: \(fmtMin(goal.wrappedValue))").foregroundStyle(.secondary)
-                                Text("Bu hafta: \(fmtMin(Day.weekDays(now).reduce(0) { $0 + store.sessionMinutes(kind, on: $1) }))").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.padding(.vertical, 4)
-                        Stepper("Günlük hedef: \(goal.wrappedValue) dk", value: goal, in: 5...300, step: 5)
-                    }
-                    Section("Zamanlayıcı") {
-                        if let r = running {
-                            Text("\(r.label.isEmpty ? kind.title : r.label)").font(.headline)
-                            Text(String(format: "%02d:%02d:%02d", live / 3600, live / 60 % 60, live % 60))
-                                .font(.system(size: 44, weight: .semibold, design: .monospaced)).frame(maxWidth: .infinity)
-                            Button { store.stopTimer() } label: { Label("Durdur ve kaydet", systemImage: "stop.fill").frame(maxWidth: .infinity) }
-                                .buttonStyle(.borderedProminent).tint(.red)
-                        } else {
-                            TextField(kind == .language ? "Dil (ör. İngilizce, Almanca)" : "Konu (ör. Elektrik, Mekanik)", text: $label)
-                            Button { store.startTimer(kind, label: label.trimmingCharacters(in: .whitespaces)) } label: {
-                                Label("Başlat", systemImage: "play.fill").frame(maxWidth: .infinity)
-                            }.buttonStyle(.borderedProminent).tint(kind.color)
-                        }
-                    }
-                    Section("Elle ekle") {
-                        Stepper("\(manual) dk", value: $manual, in: 5...300, step: 5)
-                        Button("Ekle") { store.addSession(kind, label: label.trimmingCharacters(in: .whitespaces), minutes: manual) }
-                    }
-                    Section("Son oturumlar") {
-                        let list = store.data.sessions.filter { $0.kind == kind }.sorted { $0.date > $1.date }.prefix(40)
-                        if list.isEmpty { Text("Henüz oturum yok.").foregroundStyle(.secondary) }
-                        ForEach(Array(list)) { s in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(s.label.isEmpty ? kind.title : s.label)
-                                    Text(s.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let now = ctx.date
+            let todayMin = store.sessionMinutes(kind, on: now)
+            let running = store.data.timer?.kind == kind ? store.data.timer : nil
+            let live = running.map { max(0, Int(now.timeIntervalSince($0.start))) } ?? 0
+            let progress = Double(todayMin * 60 + live) / Double(max(1, goal.wrappedValue) * 60)
+            Screen(title: kind.title, subtitle: kind == .language ? "Lessons and practice, timed" : "Physics only. Deep focus.") {
+                Card(padding: 22) {
+                    VStack(spacing: 18) {
+                        ZStack {
+                            Ring(value: progress, lineWidth: 16, color: kind.color)
+                            VStack(spacing: 4) {
+                                if running != nil {
+                                    Text(String(format: "%02d:%02d", live / 60, live % 60))
+                                        .font(.system(size: 46, weight: .bold, design: .monospaced))
+                                    Text(running?.label.isEmpty == false ? running!.label : "Focusing…").font(.subheadline).foregroundStyle(.secondary)
+                                } else {
+                                    Text(fmtMin(todayMin)).font(.system(size: 44, weight: .heavy, design: .rounded))
+                                    Text("of \(fmtMin(goal.wrappedValue)) today").font(.subheadline).foregroundStyle(.secondary)
                                 }
-                                Spacer()
-                                Text(fmtMin(s.minutes)).bold()
                             }
-                            .swipeActions { Button("Sil", role: .destructive) { store.deleteSession(s.id) } }
+                        }
+                        .frame(width: 220, height: 220)
+                        .frame(maxWidth: .infinity)
+                        if progress >= 1 {
+                            Text("Goal reached ✨").font(.headline).foregroundStyle(kind.color)
+                        }
+                        if running != nil {
+                            bigButton("Stop & save", icon: "stop.fill", fill: AnyShapeStyle(Color.red.opacity(0.85))) {
+                                store.stopTimer(); stopTick += 1
+                            }
+                        } else {
+                            bigButton("Start", icon: "play.fill", fill: AnyShapeStyle(LinearGradient(colors: [kind.color, Theme.violet], startPoint: .leading, endPoint: .trailing))) {
+                                store.startTimer(kind, label: label.trimmingCharacters(in: .whitespaces))
+                            }
                         }
                     }
                 }
-                .navigationTitle(kind.title)
+                .sensoryFeedback(.success, trigger: stopTick)
+
+                if running == nil {
+                    SectionTitle(text: kind == .language ? "Language" : "Topic")
+                    let recents = store.recentLabels(kind)
+                    if !recents.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(recents, id: \.self) { r in
+                                    Button { label = r } label: { Chip(text: r, selected: label == r, color: kind.color) }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    NoteField(placeholder: kind == .language ? "e.g. English, German, Spanish" : "e.g. Mechanics, Electricity", text: $label)
+
+                    SectionTitle(text: "Quick log")
+                    HStack(spacing: 8) {
+                        ForEach([10, 15, 30, 45, 60], id: \.self) { m in
+                            Button { store.addSession(kind, label: label.trimmingCharacters(in: .whitespaces), minutes: m); stopTick += 1 } label: {
+                                Text("+\(m)").font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(kind.color.opacity(0.15)))
+                                    .foregroundStyle(kind.color)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                SectionTitle(text: "This week")
+                Card {
+                    let days = Day.weekDays(now)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("\(fmtMin(days.reduce(0) { $0 + store.sessionMinutes(kind, on: $1) })) total").font(.headline)
+                        Chart {
+                            ForEach(days, id: \.self) { d in
+                                BarMark(x: .value("Day", String(Day.name(Day.weekday(d)).prefix(2))), y: .value("Minutes", store.sessionMinutes(kind, on: d)))
+                                    .foregroundStyle(kind.color.gradient)
+                                    .cornerRadius(6)
+                            }
+                            RuleMark(y: .value("Goal", goal.wrappedValue))
+                                .foregroundStyle(Color.white.opacity(0.4))
+                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        }
+                        .frame(height: 140)
+                        Stepper("Daily goal: \(fmtMin(goal.wrappedValue))", value: goal, in: 5...300, step: 5).font(.subheadline)
+                    }
+                }
+
+                SectionTitle(text: "Recent sessions")
+                let list = Array(store.data.sessions.filter { $0.kind == kind }.sorted { $0.date > $1.date }.prefix(30))
+                if list.isEmpty { Card { Text("No sessions yet. Hit Start.").foregroundStyle(.secondary) } }
+                ForEach(list) { s in
+                    Card(padding: 14) {
+                        HStack {
+                            GlowIcon(category: kind, size: 32)
+                            VStack(alignment: .leading) {
+                                Text(s.label.isEmpty ? kind.title : s.label).font(.subheadline.weight(.semibold))
+                                Text(s.date.formatted(.dateTime.weekday(.abbreviated).day().month().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(fmtMin(s.minutes)).font(.headline).foregroundStyle(kind.color)
+                        }
+                    }
+                    .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { store.deleteSession(s.id) } }
+                }
+                if !list.isEmpty { Text("Long-press a session to delete it.").font(.caption2).foregroundStyle(.secondary) }
             }
         }
     }
+
+    func bigButton(_ title: String, icon: String, fill: AnyShapeStyle, action: @escaping () -> Void) -> some View {
+        Button(action: { withAnimation(.spring) { action() } }) {
+            Label(title, systemImage: icon).font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(Capsule().fill(fill))
+                .foregroundStyle(.white)
+        }.buttonStyle(.plain)
+    }
 }
 
-// MARK: - Geçmiş
+// MARK: - Stats
 
 struct HistoryView: View {
     @EnvironmentObject var store: Store
@@ -322,41 +618,101 @@ struct HistoryView: View {
     }
 
     var exportURL: URL {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("rutin-yedek.json")
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("10of10-backup.json")
         try? store.exportData().write(to: u)
         return u
     }
 
     var summaryURL: URL {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("rutin-ozet.md")
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("10of10-summary.md")
         try? store.claudeSummary().write(to: u, atomically: true, encoding: .utf8)
         return u
     }
 
+    var lastDays: [Date] {
+        let t = Day.cal.startOfDay(for: Date())
+        return (0..<14).reversed().map { Day.cal.date(byAdding: .day, value: -$0, to: t)! }.filter { !Day.isRest($0) }
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(weeks, id: \.self) { w in
-                    WeekCard(start: w)
+        let week = Day.weekDays(Date()).filter { !Day.isRest($0) }
+        Screen(title: "Stats", subtitle: "Your week at a glance") {
+            HStack(spacing: 12) {
+                tile("🔥", "\(store.streak())", "day streak")
+                tile("⭐️", store.weekAverage(Date()).map { String(format: "%.1f", $0) } ?? "–", "avg rating")
+                tile("⏱", fmtMin(week.reduce(0) { $0 + store.totalMinutes(on: $1) }), "this week")
+            }
+
+            SectionTitle(text: "Time this week")
+            Card {
+                Chart {
+                    ForEach(week, id: \.self) { d in
+                        ForEach(Category.allCases) { c in
+                            BarMark(x: .value("Day", String(Day.name(Day.weekday(d)).prefix(2))), y: .value("Minutes", store.categoryMinutes(c, on: d)))
+                                .foregroundStyle(by: .value("Category", c.title))
+                                .cornerRadius(4)
+                        }
+                    }
                 }
-                Section {
-                    ShareLink(item: summaryURL) { Label("Claude'a gönder (özet)", systemImage: "sparkles") }
-                } header: { Text("Claude") } footer: { Text("Kestirmeler otomasyonu bu özeti her gece Google Drive'a kaydedebilir, Claude da oradan okur.") }
-                Section("Yedek") {
-                    ShareLink(item: exportURL) { Label("Yedeği dışa aktar", systemImage: "square.and.arrow.up") }
-                    Button { importing = true } label: { Label("Yedekten geri yükle", systemImage: "square.and.arrow.down") }
-                    if let msg { Text(msg).font(.caption) }
+                .chartForegroundStyleScale(domain: Category.allCases.map(\.title), range: Category.allCases.map(\.color))
+                .chartLegend(position: .bottom)
+                .frame(height: 200)
+            }
+
+            SectionTitle(text: "Daily ratings · 2 weeks")
+            Card {
+                Chart {
+                    ForEach(lastDays, id: \.self) { d in
+                        if let r = store.log(d).rating {
+                            LineMark(x: .value("Day", d, unit: .day), y: .value("Rating", r))
+                                .interpolationMethod(.catmullRom)
+                                .foregroundStyle(Theme.accent)
+                                .lineStyle(StrokeStyle(lineWidth: 3))
+                            PointMark(x: .value("Day", d, unit: .day), y: .value("Rating", r)).foregroundStyle(Theme.pink)
+                        }
+                    }
+                }
+                .chartYScale(domain: 0...10)
+                .frame(height: 160)
+            }
+
+            SectionTitle(text: "Weeks")
+            ForEach(weeks, id: \.self) { WeekCard(start: $0) }
+
+            SectionTitle(text: "Claude")
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    ShareLink(item: summaryURL) { Label("Send summary to Claude", systemImage: "sparkles").font(.headline).foregroundStyle(Category.claude.color) }
+                    Text("Share it to the Claude app, or let a Shortcuts automation save it to Google Drive every night so Claude can read it with the Drive connector.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Geçmiş")
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
-                do {
-                    let u = try r.get()
-                    let ok = u.startAccessingSecurityScopedResource()
-                    defer { if ok { u.stopAccessingSecurityScopedResource() } }
-                    try store.importData(Data(contentsOf: u))
-                    msg = "Geri yüklendi ✓"
-                } catch { msg = "Hata: \(error.localizedDescription)" }
+
+            SectionTitle(text: "Backup")
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    ShareLink(item: exportURL) { Label("Export backup", systemImage: "square.and.arrow.up") }
+                    Button { importing = true } label: { Label("Restore from backup", systemImage: "square.and.arrow.down") }
+                    if let msg { Text(msg).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
+            do {
+                let u = try r.get()
+                let ok = u.startAccessingSecurityScopedResource()
+                defer { if ok { u.stopAccessingSecurityScopedResource() } }
+                try store.importData(Data(contentsOf: u))
+                msg = "Restored ✓"
+            } catch { msg = "Error: \(error.localizedDescription)" }
+        }
+    }
+
+    func tile(_ e: String, _ v: String, _ l: String) -> some View {
+        Card(padding: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(e).font(.title3)
+                Text(v).font(.title3.weight(.heavy)).lineLimit(1).minimumScaleFactor(0.6)
+                Text(l).font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
@@ -369,30 +725,33 @@ struct WeekCard: View {
     var body: some View {
         let days = Day.weekDays(start).filter { !Day.isRest($0) && $0 <= Date() }
         let k = store.weekKey(start)
-        Section {
-            DisclosureGroup(isExpanded: $open) {
-                ForEach(days, id: \.self) { d in
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
                     HStack {
-                        Text(Day.pretty(d)).font(.subheadline)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Week of \(start.formatted(.dateTime.month(.abbreviated).day()))").font(.headline)
+                            if let a = store.weekAverage(start) { Text("Daily avg \(String(format: "%.1f", a))").font(.caption).foregroundStyle(.secondary) }
+                        }
                         Spacer()
-                        Text("%\(Int(store.progress(d) * 100))").foregroundStyle(.secondary)
-                        Text(store.log(d).rating.map { "\($0)/10" } ?? "–").bold().frame(width: 50, alignment: .trailing)
+                        Text(store.data.weekRatings[k].map { "\($0)/10 \(mood($0))" } ?? "–").font(.title3.bold()).foregroundStyle(Theme.accent)
+                        Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0)).foregroundStyle(.secondary)
                     }
-                }
-                let totals = Category.allCases.map { c in (c, days.reduce(0) { $0 + store.categoryMinutes(c, on: $1) }) }.filter { $0.1 > 0 }
-                ForEach(totals, id: \.0) { t in
-                    Label("\(t.0.title): \(fmtMin(t.1))", systemImage: t.0.icon).font(.caption).foregroundStyle(t.0.color)
-                }
-                Text("Haftanın puanı").font(.caption).foregroundStyle(.secondary)
-                RatingPicker(value: Binding(get: { store.data.weekRatings[k] }, set: { store.data.weekRatings[k] = $0 }))
-            } label: {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text(start.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "tr_TR"))) + " haftası").font(.headline)
-                        if let a = store.weekAverage(start) { Text("Gün ortalaması \(String(format: "%.1f", a))").font(.caption).foregroundStyle(.secondary) }
+                }.buttonStyle(.plain)
+                if open {
+                    ForEach(days, id: \.self) { d in
+                        HStack {
+                            Text(d.formatted(.dateTime.weekday(.wide))).font(.subheadline)
+                            Spacer()
+                            Text("\(Int(store.progress(d) * 100))%").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(store.log(d).rating.map { "\($0)/10" } ?? "–").bold().frame(width: 54, alignment: .trailing)
+                        }
                     }
-                    Spacer()
-                    Text(store.data.weekRatings[k].map { "\($0)/10" } ?? "–").font(.title3).bold()
+                    let totals = Category.allCases.map { c in (c, days.reduce(0) { $0 + store.categoryMinutes(c, on: $1) }) }.filter { $0.1 > 0 }
+                    ForEach(totals, id: \.0) { t in
+                        Label("\(t.0.title): \(fmtMin(t.1))", systemImage: t.0.icon).font(.caption).foregroundStyle(t.0.color)
+                    }
+                    RatingPicker(value: Binding(get: { store.data.weekRatings[k] }, set: { store.data.weekRatings[k] = $0 }))
                 }
             }
         }

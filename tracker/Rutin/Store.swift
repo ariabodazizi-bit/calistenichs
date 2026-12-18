@@ -6,12 +6,12 @@ enum Category: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .sport: "Spor"
-        case .study: "Ders"
+        case .sport: "Sport"
+        case .study: "Study"
         case .claude: "Claude"
-        case .language: "Dil"
-        case .physics: "Fizik"
-        case .other: "Diğer"
+        case .language: "Language"
+        case .physics: "Physics"
+        case .other: "Other"
         }
     }
     var icon: String {
@@ -26,12 +26,12 @@ enum Category: String, Codable, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
-        case .sport: .orange
-        case .study: .blue
-        case .claude: .purple
-        case .language: .green
-        case .physics: .teal
-        case .other: .gray
+        case .sport: Color(hex: 0xFF8A3D)
+        case .study: Color(hex: 0x5B8CFF)
+        case .claude: Color(hex: 0xE07A5F)
+        case .language: Color(hex: 0x3DDC97)
+        case .physics: Color(hex: 0x22D3EE)
+        case .other: Color(hex: 0xA1A1AA)
         }
     }
     /// Dil ve Fizik süreleri oturumlardan otomatik gelir.
@@ -82,7 +82,7 @@ enum Day {
     static let cal: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.firstWeekday = 7 // Cumartesi
-        c.locale = Locale(identifier: "tr_TR")
+        c.locale = Locale(identifier: "en_US")
         return c
     }()
     static let fmt: DateFormatter = {
@@ -103,10 +103,16 @@ enum Day {
     /// Cumartesi'den Perşembe'ye sıralı, Cuma hariç
     static let order = [7, 1, 2, 3, 4, 5]
     static func name(_ wd: Int) -> String {
-        ["", "Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"][wd]
+        ["", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][wd]
     }
     static func pretty(_ d: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "tr_TR"); f.dateFormat = "d MMMM EEEE"; return f.string(from: d)
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US"); f.dateFormat = "EEEE, MMM d"; return f.string(from: d)
+    }
+}
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255, opacity: opacity)
     }
 }
 
@@ -135,11 +141,11 @@ final class Store: ObservableObject {
         var a = AppData()
         for wd in Day.order {
             a.program[String(wd)] = [
-                PlanItem(title: "Antrenman", category: .sport, targetMinutes: 45),
-                PlanItem(title: "Ders çalış", category: .study, targetMinutes: 120),
-                PlanItem(title: "Dil dersi", category: .language, targetMinutes: 30),
-                PlanItem(title: "Fizik", category: .physics, targetMinutes: 60),
-                PlanItem(title: "Claude ile çalış", category: .claude, targetMinutes: 30),
+                PlanItem(title: "Workout", category: .sport, targetMinutes: 45),
+                PlanItem(title: "Study session", category: .study, targetMinutes: 120),
+                PlanItem(title: "Language lesson", category: .language, targetMinutes: 30),
+                PlanItem(title: "Physics", category: .physics, targetMinutes: 60),
+                PlanItem(title: "Build with Claude", category: .claude, targetMinutes: 30),
             ]
         }
         return a
@@ -216,6 +222,30 @@ final class Store: ObservableObject {
 
     func deleteSession(_ id: UUID) { data.sessions.removeAll { $0.id == id } }
 
+    /// Consecutive fully-completed days (Fridays skipped).
+    func streak() -> Int {
+        var d = Day.cal.startOfDay(for: Date())
+        var n = 0
+        if plan(for: d).isEmpty || progress(d) < 1 { d = Day.cal.date(byAdding: .day, value: -1, to: d)! }
+        for _ in 0..<400 {
+            if Day.isRest(d) { d = Day.cal.date(byAdding: .day, value: -1, to: d)!; continue }
+            if plan(for: d).isEmpty || progress(d) < 1 { break }
+            n += 1
+            d = Day.cal.date(byAdding: .day, value: -1, to: d)!
+        }
+        return n
+    }
+
+    func totalMinutes(on d: Date) -> Int { Category.allCases.reduce(0) { $0 + categoryMinutes($1, on: d) } }
+
+    func recentLabels(_ kind: Category) -> [String] {
+        var seen: [String] = []
+        for s in data.sessions.sorted(by: { $0.date > $1.date }) where s.kind == kind && !s.label.isEmpty && !seen.contains(s.label) {
+            seen.append(s.label); if seen.count == 6 { break }
+        }
+        return seen
+    }
+
     // MARK: Hafta
     func weekKey(_ d: Date) -> String { Day.key(Day.weekStart(d)) }
     func weekAverage(_ d: Date) -> Double? {
@@ -231,15 +261,15 @@ final class Store: ObservableObject {
             c.removeAllPendingNotificationRequests()
             for wd in Day.order {
                 let n = UNMutableNotificationContent()
-                n.title = "Günü puanla"
-                n.body = "Bugün kendine 10 üzerinden kaç verirsin?"
+                n.title = "Rate your day"
+                n.body = "How was today, out of 10?"
                 n.sound = .default
                 var dc = DateComponents(); dc.weekday = wd; dc.hour = 22; dc.minute = 0
                 c.add(UNNotificationRequest(identifier: "day-\(wd)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)))
             }
             let w = UNMutableNotificationContent()
-            w.title = "Haftayı puanla"
-            w.body = "Hafta bitti. Bu haftaya 10 üzerinden kaç verirsin?"
+            w.title = "Rate your week"
+            w.body = "Week is done. How was it, out of 10?"
             w.sound = .default
             var dc = DateComponents(); dc.weekday = 5; dc.hour = 22; dc.minute = 30
             c.add(UNNotificationRequest(identifier: "week", content: w, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)))
