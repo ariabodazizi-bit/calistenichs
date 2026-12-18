@@ -2,6 +2,7 @@ name: iOS Build
 on:
   push:
     branches: [main]
+    paths-ignore: ['tracker/**', '.github/workflows/tracker.yml']
   workflow_dispatch:
 permissions:
   contents: write
