@@ -75,13 +75,14 @@ struct AppData: Codable {
     var timer: RunningTimer?
     var languageGoal: Int = 30
     var physicsGoal: Int = 30
+    var banStart: Date?
 }
 
 enum Day {
     static let friday = 6
     static let cal: Calendar = {
         var c = Calendar(identifier: .gregorian)
-        c.firstWeekday = 7 // Cumartesi
+        c.firstWeekday = 1 // Sunday
         c.locale = Locale(identifier: "en_US")
         return c
     }()
@@ -90,10 +91,11 @@ enum Day {
     }()
     static func key(_ d: Date) -> String { fmt.string(from: d) }
     static func weekday(_ d: Date) -> Int { cal.component(.weekday, from: d) }
-    static func isRest(_ d: Date) -> Bool { weekday(d) == friday }
+    /// Friday + Saturday are off. Sunday–Thursday are required.
+    static func isRest(_ d: Date) -> Bool { weekday(d) == 6 || weekday(d) == 7 }
     static func weekStart(_ d: Date) -> Date {
         let day = cal.startOfDay(for: d)
-        let back = (weekday(day) - 7 + 7) % 7 // Cumartesi'ye kaç gün
+        let back = weekday(day) - 1 // days since Sunday
         return cal.date(byAdding: .day, value: -back, to: day)!
     }
     static func weekDays(_ d: Date) -> [Date] {
@@ -101,7 +103,7 @@ enum Day {
         return (0..<7).map { cal.date(byAdding: .day, value: $0, to: s)! }
     }
     /// Cumartesi'den Perşembe'ye sıralı, Cuma hariç
-    static let order = [7, 1, 2, 3, 4, 5]
+    static let order = [1, 2, 3, 4, 5]
     static func name(_ wd: Int) -> String {
         ["", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][wd]
     }
@@ -128,6 +130,18 @@ final class Store: ObservableObject {
         } else {
             data = Self.sample()
         }
+        if data.banStart == nil { data.banStart = Day.cal.startOfDay(for: Date()) }
+    }
+
+    // MARK: TikTok ban
+    func isLogged(_ d: Date) -> Bool { !log(d).note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Banned today if yesterday was a required day (Sun–Thu) and nothing was logged. Past days can't be edited, so it can't be undone.
+    func isTikTokBanned(_ now: Date = Date()) -> Bool {
+        let today = Day.cal.startOfDay(for: now)
+        let y = Day.cal.date(byAdding: .day, value: -1, to: today)!
+        guard let start = data.banStart, y >= start else { return false }
+        return !Day.isRest(y) && !isLogged(y)
     }
 
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = .prettyPrinted; return e }()
@@ -135,7 +149,15 @@ final class Store: ObservableObject {
 
     func save() { try? Self.encoder.encode(data).write(to: url, options: .atomic) }
     func exportData() -> Data { (try? Self.encoder.encode(data)) ?? Data() }
-    func importData(_ d: Data) throws { data = try Self.decoder.decode(AppData.self, from: d) }
+    func importData(_ d: Data) throws {
+        var new = try Self.decoder.decode(AppData.self, from: d)
+        // Restoring a backup can't rewrite past days (no cheating the ban).
+        let today = Day.key(Date())
+        for (k, v) in data.days where k < today { new.days[k] = v }
+        for k in new.days.keys where k < today && data.days[k] == nil { new.days[k] = nil }
+        new.banStart = data.banStart
+        data = new
+    }
 
     static func sample() -> AppData {
         var a = AppData()
@@ -222,7 +244,7 @@ final class Store: ObservableObject {
 
     func deleteSession(_ id: UUID) { data.sessions.removeAll { $0.id == id } }
 
-    /// Consecutive fully-completed days (Fridays skipped).
+    /// Consecutive fully-completed days (weekends skipped).
     func streak() -> Int {
         var d = Day.cal.startOfDay(for: Date())
         var n = 0
@@ -261,10 +283,10 @@ final class Store: ObservableObject {
             c.removeAllPendingNotificationRequests()
             for wd in Day.order {
                 let n = UNMutableNotificationContent()
-                n.title = "Rate your day"
-                n.body = "How was today, out of 10?"
+                n.title = "Log your day"
+                n.body = "Write what you did today, or TikTok is banned all day tomorrow."
                 n.sound = .default
-                var dc = DateComponents(); dc.weekday = wd; dc.hour = 22; dc.minute = 0
+                var dc = DateComponents(); dc.weekday = wd; dc.hour = 21; dc.minute = 0
                 c.add(UNNotificationRequest(identifier: "day-\(wd)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)))
             }
             let w = UNMutableNotificationContent()

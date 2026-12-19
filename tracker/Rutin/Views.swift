@@ -207,12 +207,20 @@ struct TodayView: View {
             let items = store.plan(for: today)
             let doneCount = items.filter { store.isDone($0, on: today) }.count
             Screen(title: Day.name(Day.weekday(today)), subtitle: today.formatted(.dateTime.month(.wide).day())) {
+                if store.isTikTokBanned(today) {
+                    Card {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("🚫  TikTok is banned today").font(.title2.bold()).foregroundStyle(Color.red)
+                            Text("You didn't log what you did yesterday. The ban ends at midnight.").foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 hero(today, items: items, doneCount: doneCount)
                 if Day.isRest(today) {
                     Card {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("🌙  Rest day").font(.title2.bold())
-                            Text("Friday is for recovery. No tasks, no ratings. Recharge and come back strong tomorrow.").foregroundStyle(.secondary)
+                            Text("🌙  Weekend").font(.title2.bold())
+                            Text("Friday and Saturday are off. No tasks, no log needed. Recharge for Sunday.").foregroundStyle(.secondary)
                         }
                     }
                 } else {
@@ -221,12 +229,20 @@ struct TodayView: View {
                         Card { Text("Nothing planned. Add tasks in the Plan tab.").foregroundStyle(.secondary) }
                     }
                     ForEach(items) { TaskCard(item: $0, day: today) }
+                    SectionTitle(text: "What did you do today?")
+                    Card {
+                        VStack(alignment: .leading, spacing: 10) {
+                            NoteField(placeholder: "Write what you did today (required)", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }))
+                            if store.isLogged(today) {
+                                Label("Logged. TikTok stays open tomorrow.", systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(Color.green)
+                            } else {
+                                Label("Not logged. TikTok gets banned all day tomorrow.", systemImage: "exclamationmark.triangle.fill").font(.caption.weight(.semibold)).foregroundStyle(Color.orange)
+                            }
+                        }
+                    }
                     SectionTitle(text: "Rate your day")
                     Card {
-                        VStack(spacing: 12) {
-                            RatingPicker(value: Binding(get: { store.log(today).rating }, set: { v in store.updateLog(today) { $0.rating = v } }))
-                            NoteField(placeholder: "How did it go? (optional)", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }))
-                        }
+                        RatingPicker(value: Binding(get: { store.log(today).rating }, set: { v in store.updateLog(today) { $0.rating = v } }))
                     }
                     if Day.weekday(today) == 5 {
                         SectionTitle(text: "Rate your week")
@@ -344,7 +360,7 @@ struct WeekRatingCard: View {
 
 struct ProgramView: View {
     @EnvironmentObject var store: Store
-    @State private var wd = Day.weekday(Date()) == Day.friday ? 7 : Day.weekday(Date())
+    @State private var wd = Day.isRest(Date()) ? 1 : Day.weekday(Date())
     @State private var editing: PlanItem?
     @State private var adding = false
     @State private var copyAlert = false
@@ -366,6 +382,7 @@ struct ProgramView: View {
                                         .buttonStyle(.plain)
                                 }
                                 Chip(text: "Fri 🌙", color: .gray).opacity(0.4)
+                                Chip(text: "Sat 🌙", color: .gray).opacity(0.4)
                             }
                         }
                         .listRowBackground(Color.clear)
@@ -396,7 +413,7 @@ struct ProgramView: View {
                     }
                     Section {
                         Button("Copy \(Day.name(wd)) to every day") { copyAlert = true }.listRowBackground(Color.white.opacity(0.06))
-                    } footer: { Text("Friday is your rest day, so it has no plan. Tap a task to edit, swipe to delete, Edit to reorder.") }
+                    } footer: { Text("Friday and Saturday are off, so they have no plan. Tap a task to edit, swipe to delete, Edit to reorder.") }
                 }
                 .scrollContentBackground(.hidden)
             }

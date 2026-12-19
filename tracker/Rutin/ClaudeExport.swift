@@ -6,7 +6,7 @@ extension Store {
     /// Readable summary (plan + last 4 weeks) for Claude.
     func claudeSummary() -> String {
         var s = "# 10/10 data\n\nGenerated: \(Date().formatted(date: .abbreviated, time: .shortened))\n"
-        s += "Week runs Saturday to Thursday. Friday is a rest day.\n"
+        s += "Week runs Sunday to Thursday. Friday and Saturday are off.\n"
         s += "Goals: Language \(data.languageGoal) min/day, Physics \(data.physicsGoal) min/day. Current streak: \(streak()) days.\n\n## Weekly plan\n"
         for wd in Day.order {
             let items = (data.program[String(wd)] ?? []).map { "\($0.title) [\($0.category.title)] \($0.targetMinutes > 0 ? fmtMin($0.targetMinutes) : "check")" }
@@ -56,8 +56,22 @@ struct ExportForClaudeIntent: AppIntent {
     }
 }
 
+struct TikTokBanIntent: AppIntent {
+    static var title: LocalizedStringResource = "Is TikTok banned today"
+    static var description = IntentDescription("True if you didn't log what you did yesterday (Sun–Thu).")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        .result(value: Store().isTikTokBanned())
+    }
+}
+
 struct TenShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: TikTokBanIntent(),
+                    phrases: ["Is TikTok banned in \(.applicationName)"],
+                    shortTitle: "TikTok banned?",
+                    systemImageName: "nosign")
         AppShortcut(intent: ExportForClaudeIntent(),
                     phrases: ["Export \(.applicationName) summary"],
                     shortTitle: "Export summary",
