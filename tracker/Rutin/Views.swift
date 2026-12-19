@@ -7,14 +7,15 @@ struct TenApp: App {
     @StateObject private var store = Store()
     @Environment(\.scenePhase) private var phase
     @State private var focus: Category = .language
+    @State private var tab = 0
     var body: some Scene {
         WindowGroup {
-            TabView {
-                TodayView().tabItem { Label("Today", systemImage: "sun.max.fill") }
-                ProgramView().tabItem { Label("Plan", systemImage: "calendar") }
-                AgendaView().tabItem { Label("Agenda", systemImage: "bell.fill") }
-                SessionView(kind: $focus).tabItem { Label("Focus", systemImage: "timer") }
-                HistoryView().tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }
+            TabView(selection: $tab) {
+                TodayView().tabItem { Label("Today", systemImage: "sun.max.fill") }.tag(0)
+                ProgramView().tabItem { Label("Plan", systemImage: "calendar") }.tag(1)
+                AgendaView().tabItem { Label("Agenda", systemImage: "bell.fill") }.tag(2)
+                SessionView(kind: $focus).tabItem { Label("Focus", systemImage: "timer") }.tag(3)
+                HistoryView().tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }.tag(4)
             }
             .tint(Theme.violet)
             .fontDesign(.rounded)
@@ -24,7 +25,10 @@ struct TenApp: App {
             .onChange(of: store.data.agenda) { _, a in Store.scheduleAgenda(a ?? []) }
             .onReceive(store.$data.dropFirst()) { _ in GitHubSync.shared.schedule(store) }
             .onChange(of: phase) { _, p in
-                if p == .active { GitHubSync.shared.schedule(store, delay: 1) }
+                if p == .active {
+                    GitHubSync.shared.schedule(store, delay: 1)
+                    if let t = store.data.timer { focus = t.kind; tab = 3 }
+                }
                 if p == .background { GitHubSync.shared.syncInBackground(store) }
             }
         }
@@ -543,6 +547,13 @@ struct SessionView: View {
                     }
                 }
                 .sensoryFeedback(.success, trigger: stopTick)
+
+                if running != nil {
+                    Card(padding: 14) {
+                        Label("Games and social media are locked until you stop the timer.", systemImage: "lock.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(kind.color)
+                    }
+                }
 
                 if running == nil {
                     SectionTitle(text: kind == .language ? "Language" : "Topic")

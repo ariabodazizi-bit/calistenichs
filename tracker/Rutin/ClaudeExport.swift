@@ -66,8 +66,22 @@ struct ExportForClaudeIntent: AppIntent {
     }
 }
 
+struct FocusRunningIntent: AppIntent {
+    static var title: LocalizedStringResource = "Is focus timer running"
+    static var description = IntentDescription("True while a Language or Physics timer is running in 10/10.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        .result(value: Store().data.timer != nil)
+    }
+}
+
 struct TenShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: FocusRunningIntent(),
+                    phrases: ["Is \(.applicationName) focus running"],
+                    shortTitle: "Focus running?",
+                    systemImageName: "lock.fill")
         AppShortcut(intent: ExportForClaudeIntent(),
                     phrases: ["Export \(.applicationName) summary"],
                     shortTitle: "Export summary",
