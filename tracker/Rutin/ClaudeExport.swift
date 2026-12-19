@@ -68,11 +68,14 @@ struct ExportForClaudeIntent: AppIntent {
 
 struct FocusRunningIntent: AppIntent {
     static var title: LocalizedStringResource = "Is focus timer running"
-    static var description = IntentDescription("True while a Language or Physics timer is running in 10/10.")
+    static var description = IntentDescription("Opens 10/10 by itself while a Language or Physics timer is running. Does nothing otherwise.")
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        .result(value: Store().data.timer != nil)
+        let running = Store().data.timer != nil
+        if running { try await continueInForeground(alwaysConfirm: false) }
+        return .result(value: running)
     }
 }
 

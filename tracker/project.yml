@@ -2,7 +2,7 @@ name: Rutin
 options:
   bundleIdPrefix: com.ariabod
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 targets:
   Rutin:
     type: application
@@ -12,8 +12,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: "10/10"
-        CFBundleShortVersionString: "2.4"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "2.5"
+        CFBundleVersion: "8"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
