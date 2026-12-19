@@ -76,6 +76,7 @@ struct AppData: Codable {
     var languageGoal: Int = 30
     var physicsGoal: Int = 30
     var banStart: Date?
+    var agenda: [AgendaItem]?
 }
 
 enum Day {
@@ -130,34 +131,16 @@ final class Store: ObservableObject {
         } else {
             data = Self.sample()
         }
-        if data.banStart == nil { data.banStart = Day.cal.startOfDay(for: Date()) }
     }
 
-    // MARK: TikTok ban
     func isLogged(_ d: Date) -> Bool { !log(d).note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    /// Banned today if yesterday was a required day (Sun–Thu) and nothing was logged. Past days can't be edited, so it can't be undone.
-    func isTikTokBanned(_ now: Date = Date()) -> Bool {
-        let today = Day.cal.startOfDay(for: now)
-        let y = Day.cal.date(byAdding: .day, value: -1, to: today)!
-        guard let start = data.banStart, y >= start else { return false }
-        return !Day.isRest(y) && !isLogged(y)
-    }
 
     static let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = .prettyPrinted; return e }()
     static let decoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
 
     func save() { try? Self.encoder.encode(data).write(to: url, options: .atomic) }
     func exportData() -> Data { (try? Self.encoder.encode(data)) ?? Data() }
-    func importData(_ d: Data) throws {
-        var new = try Self.decoder.decode(AppData.self, from: d)
-        // Restoring a backup can't rewrite past days (no cheating the ban).
-        let today = Day.key(Date())
-        for (k, v) in data.days where k < today { new.days[k] = v }
-        for k in new.days.keys where k < today && data.days[k] == nil { new.days[k] = nil }
-        new.banStart = data.banStart
-        data = new
-    }
+    func importData(_ d: Data) throws { data = try Self.decoder.decode(AppData.self, from: d) }
 
     static func sample() -> AppData {
         var a = AppData()
@@ -280,11 +263,11 @@ final class Store: ObservableObject {
         let c = UNUserNotificationCenter.current()
         c.requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
             guard ok else { return }
-            c.removeAllPendingNotificationRequests()
+            c.removePendingNotificationRequests(withIdentifiers: Day.order.map { "day-\($0)" } + ["week"])
             for wd in Day.order {
                 let n = UNMutableNotificationContent()
                 n.title = "Log your day"
-                n.body = "Write what you did today, or TikTok is banned all day tomorrow."
+                n.body = "Write what you did today and rate it out of 10."
                 n.sound = .default
                 var dc = DateComponents(); dc.weekday = wd; dc.hour = 21; dc.minute = 0
                 c.add(UNNotificationRequest(identifier: "day-\(wd)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)))

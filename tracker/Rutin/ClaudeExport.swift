@@ -34,6 +34,16 @@ extension Store {
                 s += "\n"
             }
         }
+        let upcoming = agenda.filter { !$0.done && $0.date > Date().addingTimeInterval(-86400) }.sorted { $0.date < $1.date }
+        if !upcoming.isEmpty {
+            s += "\n## Upcoming agenda\n"
+            for a in upcoming {
+                s += "- \(Day.key(a.date))\(a.hasTime ? " " + a.date.formatted(date: .omitted, time: .shortened) : "") [\(a.kind.title)] \(a.title)"
+                if !a.place.isEmpty { s += " @ \(a.place)" }
+                if !a.notes.isEmpty { s += ": \(a.notes.replacingOccurrences(of: "\n", with: " "))" }
+                s += "\n"
+            }
+        }
         let recent = data.sessions.filter { $0.date > Date().addingTimeInterval(-28 * 86400) && !$0.label.isEmpty }
         if !recent.isEmpty {
             s += "\n## Language / Physics sessions (last 4 weeks)\n"
@@ -56,22 +66,8 @@ struct ExportForClaudeIntent: AppIntent {
     }
 }
 
-struct TikTokBanIntent: AppIntent {
-    static var title: LocalizedStringResource = "Is TikTok banned today"
-    static var description = IntentDescription("True if you didn't log what you did yesterday (Sun–Thu).")
-
-    @MainActor
-    func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        .result(value: Store().isTikTokBanned())
-    }
-}
-
 struct TenShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: TikTokBanIntent(),
-                    phrases: ["Is TikTok banned in \(.applicationName)"],
-                    shortTitle: "TikTok banned?",
-                    systemImageName: "nosign")
         AppShortcut(intent: ExportForClaudeIntent(),
                     phrases: ["Export \(.applicationName) summary"],
                     shortTitle: "Export summary",

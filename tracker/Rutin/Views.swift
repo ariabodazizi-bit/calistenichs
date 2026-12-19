@@ -6,20 +6,22 @@ import UniformTypeIdentifiers
 struct TenApp: App {
     @StateObject private var store = Store()
     @Environment(\.scenePhase) private var phase
+    @State private var focus: Category = .language
     var body: some Scene {
         WindowGroup {
             TabView {
                 TodayView().tabItem { Label("Today", systemImage: "sun.max.fill") }
                 ProgramView().tabItem { Label("Plan", systemImage: "calendar") }
-                SessionView(kind: .language).tabItem { Label("Language", systemImage: Category.language.icon) }
-                SessionView(kind: .physics).tabItem { Label("Physics", systemImage: Category.physics.icon) }
+                AgendaView().tabItem { Label("Agenda", systemImage: "bell.fill") }
+                SessionView(kind: $focus).tabItem { Label("Focus", systemImage: "timer") }
                 HistoryView().tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }
             }
             .tint(Theme.violet)
             .fontDesign(.rounded)
             .preferredColorScheme(.dark)
             .environmentObject(store)
-            .onAppear { Store.scheduleReminders() }
+            .onAppear { Store.scheduleReminders(); Store.scheduleAgenda(store.agenda) }
+            .onChange(of: store.data.agenda) { _, a in Store.scheduleAgenda(a ?? []) }
             .onReceive(store.$data.dropFirst()) { _ in GitHubSync.shared.schedule(store) }
             .onChange(of: phase) { _, p in
                 if p == .active { GitHubSync.shared.schedule(store, delay: 1) }
@@ -65,16 +67,21 @@ struct Card<Content: View>: View {
 struct Screen<Content: View>: View {
     let title: String
     var subtitle: String? = nil
+    var accessory: AnyView? = nil
     @ViewBuilder var content: Content
     var body: some View {
         ZStack {
             Backdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("10/10").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
-                        Text(title).font(.system(size: 34, weight: .bold, design: .rounded))
-                        if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("10/10").font(.caption.weight(.heavy)).foregroundStyle(Theme.accent)
+                            Text(title).font(.system(size: 34, weight: .bold, design: .rounded))
+                            if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        if let accessory { accessory }
                     }.padding(.top, 8)
                     content
                 }
@@ -207,14 +214,6 @@ struct TodayView: View {
             let items = store.plan(for: today)
             let doneCount = items.filter { store.isDone($0, on: today) }.count
             Screen(title: Day.name(Day.weekday(today)), subtitle: today.formatted(.dateTime.month(.wide).day())) {
-                if store.isTikTokBanned(today) {
-                    Card {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("🚫  TikTok is banned today").font(.title2.bold()).foregroundStyle(Color.red)
-                            Text("You didn't log what you did yesterday. The ban ends at midnight.").foregroundStyle(.secondary)
-                        }
-                    }
-                }
                 hero(today, items: items, doneCount: doneCount)
                 if Day.isRest(today) {
                     Card {
@@ -232,12 +231,7 @@ struct TodayView: View {
                     SectionTitle(text: "What did you do today?")
                     Card {
                         VStack(alignment: .leading, spacing: 10) {
-                            NoteField(placeholder: "Write what you did today (required)", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }))
-                            if store.isLogged(today) {
-                                Label("Logged. TikTok stays open tomorrow.", systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold)).foregroundStyle(Color.green)
-                            } else {
-                                Label("Not logged. TikTok gets banned all day tomorrow.", systemImage: "exclamationmark.triangle.fill").font(.caption.weight(.semibold)).foregroundStyle(Color.orange)
-                            }
+                            NoteField(placeholder: "Write what you did today", text: Binding(get: { store.log(today).note }, set: { v in store.updateLog(today) { $0.note = v } }))
                         }
                     }
                     SectionTitle(text: "Rate your day")
@@ -499,7 +493,7 @@ struct ItemEditor: View {
 
 struct SessionView: View {
     @EnvironmentObject var store: Store
-    let kind: Category
+    @Binding var kind: Category
     @State private var label = ""
     @State private var stopTick = 0
 
@@ -516,7 +510,7 @@ struct SessionView: View {
             let running = store.data.timer?.kind == kind ? store.data.timer : nil
             let live = running.map { max(0, Int(now.timeIntervalSince($0.start))) } ?? 0
             let progress = Double(todayMin * 60 + live) / Double(max(1, goal.wrappedValue) * 60)
-            Screen(title: kind.title, subtitle: kind == .language ? "Lessons and practice, timed" : "Physics only. Deep focus.") {
+            Screen(title: kind.title, subtitle: kind == .language ? "Lessons and practice, timed" : "Physics only. Deep focus.", accessory: AnyView(switcher)) {
                 Card(padding: 22) {
                     VStack(spacing: 18) {
                         ZStack {
@@ -616,6 +610,21 @@ struct SessionView: View {
                 if !list.isEmpty { Text("Long-press a session to delete it.").font(.caption2).foregroundStyle(.secondary) }
             }
         }
+    }
+
+    var switcher: some View {
+        HStack(spacing: 4) {
+            ForEach([Category.language, .physics]) { c in
+                Button { withAnimation(.snappy) { kind = c; label = "" } } label: {
+                    Image(systemName: c.icon).font(.headline)
+                        .frame(width: 44, height: 36)
+                        .background(Capsule().fill(kind == c ? c.color.opacity(0.3) : Color.clear))
+                        .foregroundStyle(kind == c ? c.color : Color.secondary)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.white.opacity(0.07)))
     }
 
     func bigButton(_ title: String, icon: String, fill: AnyShapeStyle, action: @escaping () -> Void) -> some View {
