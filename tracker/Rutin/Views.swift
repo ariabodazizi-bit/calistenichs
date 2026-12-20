@@ -502,9 +502,11 @@ struct SessionView: View {
     @State private var stopTick = 0
 
     var goal: Binding<Int> {
-        kind == .language
-            ? Binding(get: { store.data.languageGoal }, set: { store.data.languageGoal = $0 })
-            : Binding(get: { store.data.physicsGoal }, set: { store.data.physicsGoal = $0 })
+        switch kind {
+        case .language: Binding(get: { store.data.languageGoal }, set: { store.data.languageGoal = $0 })
+        case .study: Binding(get: { store.data.studyGoal ?? 120 }, set: { store.data.studyGoal = $0 })
+        default: Binding(get: { store.data.physicsGoal }, set: { store.data.physicsGoal = $0 })
+        }
     }
 
     var body: some View {
@@ -514,7 +516,7 @@ struct SessionView: View {
             let running = store.data.timer?.kind == kind ? store.data.timer : nil
             let live = running.map { max(0, Int(now.timeIntervalSince($0.start))) } ?? 0
             let progress = Double(todayMin * 60 + live) / Double(max(1, goal.wrappedValue) * 60)
-            Screen(title: kind.title, subtitle: kind == .language ? "Lessons and practice, timed" : "Physics only. Deep focus.", accessory: AnyView(switcher)) {
+            Screen(title: kind.title, subtitle: kind == .language ? "Lessons and practice, timed" : kind == .study ? "Study sessions. Phone down." : "Physics only. Deep focus.", accessory: AnyView(switcher)) {
                 Card(padding: 22) {
                     VStack(spacing: 18) {
                         ZStack {
@@ -556,7 +558,7 @@ struct SessionView: View {
                 }
 
                 if running == nil {
-                    SectionTitle(text: kind == .language ? "Language" : "Topic")
+                    SectionTitle(text: kind == .language ? "Language" : kind == .study ? "Subject" : "Topic")
                     let recents = store.recentLabels(kind)
                     if !recents.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -567,7 +569,7 @@ struct SessionView: View {
                             }
                         }
                     }
-                    NoteField(placeholder: kind == .language ? "e.g. English, German, Spanish" : "e.g. Mechanics, Electricity", text: $label)
+                    NoteField(placeholder: kind == .language ? "e.g. English, German, Spanish" : kind == .study ? "e.g. Math, Chemistry, Biology" : "e.g. Mechanics, Electricity", text: $label)
 
                     SectionTitle(text: "Quick log")
                     HStack(spacing: 8) {
@@ -625,7 +627,7 @@ struct SessionView: View {
 
     var switcher: some View {
         HStack(spacing: 4) {
-            ForEach([Category.language, .physics]) { c in
+            ForEach([Category.study, .language, .physics]) { c in
                 Button { withAnimation(.snappy) { kind = c; label = "" } } label: {
                     Image(systemName: c.icon).font(.headline)
                         .frame(width: 44, height: 36)

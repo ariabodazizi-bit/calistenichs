@@ -75,6 +75,7 @@ struct AppData: Codable {
     var timer: RunningTimer?
     var languageGoal: Int = 30
     var physicsGoal: Int = 30
+    var studyGoal: Int?
     var banStart: Date?
     var agenda: [AgendaItem]?
 }
@@ -172,7 +173,8 @@ final class Store: ObservableObject {
 
     func minutes(_ item: PlanItem, on d: Date) -> Int {
         if item.category.isSessionBased { return sessionMinutes(item.category, on: d) }
-        return log(d).minutes[item.id.uuidString] ?? 0
+        let logged = log(d).minutes[item.id.uuidString] ?? 0
+        return item.category == .study ? logged + sessionMinutes(.study, on: d) : logged
     }
 
     func isDone(_ item: PlanItem, on d: Date) -> Bool {
@@ -204,6 +206,7 @@ final class Store: ObservableObject {
 
     func categoryMinutes(_ c: Category, on d: Date) -> Int {
         if c.isSessionBased { return sessionMinutes(c, on: d) }
+        if c == .study { return plan(for: d).filter { $0.category == c }.reduce(0) { $0 + (log(d).minutes[$1.id.uuidString] ?? 0) } + sessionMinutes(.study, on: d) }
         return plan(for: d).filter { $0.category == c }.reduce(0) { $0 + minutes($1, on: d) }
     }
 
