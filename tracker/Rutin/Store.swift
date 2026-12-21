@@ -26,12 +26,12 @@ enum Category: String, Codable, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
-        case .sport: Color(hex: 0xFF8A3D)
-        case .study: Color(hex: 0x5B8CFF)
-        case .claude: Color(hex: 0xE07A5F)
-        case .language: Color(hex: 0x3DDC97)
-        case .physics: Color(hex: 0x22D3EE)
-        case .other: Color(hex: 0xA1A1AA)
+        case .sport: Color(hex: 0xF4A261)
+        case .study: Color(hex: 0xFF4D6D)
+        case .claude: Color(hex: 0xE9C46A)
+        case .language: Color(hex: 0x8FBF9F)
+        case .physics: Color(hex: 0x9DB4FF)
+        case .other: Color(hex: 0xB0A8A8)
         }
     }
     /// Dil ve Fizik süreleri oturumlardan otomatik gelir.
@@ -132,6 +132,33 @@ final class Store: ObservableObject {
         } else {
             data = Self.sample()
         }
+        // Fix impossible sessions (e.g. a timer left running for a day).
+        if data.sessions.contains(where: { $0.minutes > Self.maxDaily }) {
+            for i in data.sessions.indices where data.sessions[i].minutes > Self.maxDaily { data.sessions[i].minutes = Self.maxDaily }
+        }
+    }
+
+    static let maxDaily = 420 // 7 hours per subject per day
+
+    func reload() {
+        if let d = try? Data(contentsOf: url), let v = try? Self.decoder.decode(AppData.self, from: d) { data = v }
+    }
+
+    /// The weekly plan can only be changed on Friday and Saturday.
+    var isPlanLocked: Bool { !Day.isRest(Date()) }
+
+    /// How many more minutes can be logged for this subject on that day.
+    func remainingToday(_ kind: Category, on d: Date = Date(), excluding id: UUID? = nil) -> Int {
+        let k = Day.key(d)
+        let used = data.sessions.filter { $0.kind == kind && Day.key($0.date) == k && $0.id != id }.reduce(0) { $0 + $1.minutes }
+        return max(0, Self.maxDaily - used)
+    }
+
+    func updateSession(_ id: UUID, minutes: Int) {
+        guard let i = data.sessions.firstIndex(where: { $0.id == id }) else { return }
+        let s = data.sessions[i]
+        let m = min(max(0, minutes), remainingToday(s.kind, on: s.date, excluding: id))
+        if m == 0 { data.sessions.remove(at: i) } else { data.sessions[i].minutes = m }
     }
 
     func isLogged(_ d: Date) -> Bool { !log(d).note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -218,14 +245,15 @@ final class Store: ObservableObject {
 
     func stopTimer() {
         guard let t = data.timer else { return }
-        let m = Int(Date().timeIntervalSince(t.start) / 60)
+        let m = min(Int(Date().timeIntervalSince(t.start) / 60), remainingToday(t.kind, on: t.start))
         if m > 0 { data.sessions.append(Session(kind: t.kind, label: t.label, date: t.start, minutes: m)) }
         data.timer = nil
     }
 
     func addSession(_ kind: Category, label: String, minutes: Int, date: Date = Date()) {
-        guard minutes > 0 else { return }
-        data.sessions.append(Session(kind: kind, label: label, date: date, minutes: minutes))
+        let m = min(minutes, remainingToday(kind, on: date))
+        guard m > 0 else { return }
+        data.sessions.append(Session(kind: kind, label: label, date: date, minutes: m))
     }
 
     func deleteSession(_ id: UUID) { data.sessions.removeAll { $0.id == id } }
@@ -266,7 +294,15 @@ final class Store: ObservableObject {
         let c = UNUserNotificationCenter.current()
         c.requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
             guard ok else { return }
-            c.removePendingNotificationRequests(withIdentifiers: Day.order.map { "day-\($0)" } + ["week"])
+            c.removePendingNotificationRequests(withIdentifiers: Day.order.map { "day-\($0)" } + ["week", "plan-6", "plan-7"])
+            for (wd, h) in [(6, 11), (7, 18)] {
+                let n = UNMutableNotificationContent()
+                n.title = "Plan your week"
+                n.body = wd == 6 ? "It's Friday. Set next week's plan, it locks on Sunday. Ask your assistant to help." : "Last chance: your plan locks tomorrow."
+                n.sound = .default
+                var dc = DateComponents(); dc.weekday = wd; dc.hour = h; dc.minute = 0
+                c.add(UNNotificationRequest(identifier: "plan-\(wd)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)))
+            }
             for wd in Day.order {
                 let n = UNMutableNotificationContent()
                 n.title = "Log your day"

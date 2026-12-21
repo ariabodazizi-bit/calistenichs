@@ -81,6 +81,14 @@ struct FocusRunningIntent: AppIntent {
 
 struct TenShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: AskTenIntent(),
+                    phrases: ["Ask \(.applicationName)", "Talk to \(.applicationName)"],
+                    shortTitle: "Ask Ten",
+                    systemImageName: "bubble.left.and.text.bubble.right.fill")
+        AppShortcut(intent: TodayBriefIntent(),
+                    phrases: ["What's my day in \(.applicationName)", "What should I do today in \(.applicationName)"],
+                    shortTitle: "What's my day",
+                    systemImageName: "sun.max.fill")
         AppShortcut(intent: FocusRunningIntent(),
                     phrases: ["Is \(.applicationName) focus running"],
                     shortTitle: "Focus running?",

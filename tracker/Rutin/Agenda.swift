@@ -27,9 +27,9 @@ enum AgendaKind: String, Codable, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
-        case .note: Color(hex: 0xFFD166)
-        case .meeting: Color(hex: 0x5B8CFF)
-        case .event: Color(hex: 0xFF5FA2)
+        case .note: Color(hex: 0xE9C46A)
+        case .meeting: Color(hex: 0xFF4D6D)
+        case .event: Color(hex: 0xD98FA6)
         }
     }
 }
@@ -133,8 +133,24 @@ struct AgendaView: View {
     @State private var filter: AgendaKind?
     @State private var editing: AgendaItem?
     @State private var showPast = false
+    @State private var showCalendar = false
 
     var items: [AgendaItem] { store.agenda.filter { filter == nil || $0.kind == filter }.sorted { $0.date < $1.date } }
+
+    var modeSwitch: some View {
+        HStack(spacing: 4) {
+            ForEach([false, true], id: \.self) { cal in
+                Button { withAnimation(.snappy) { showCalendar = cal } } label: {
+                    Image(systemName: cal ? "calendar" : "list.bullet").font(.headline)
+                        .frame(width: 44, height: 36)
+                        .background(Capsule().fill(showCalendar == cal ? Theme.maroon.opacity(0.6) : Color.clear))
+                        .foregroundStyle(showCalendar == cal ? Theme.pink : Color.secondary)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.white.opacity(0.07)))
+    }
 
     var body: some View {
         let today = Calendar.current.startOfDay(for: Date())
@@ -144,7 +160,10 @@ struct AgendaView: View {
         let past = items.filter { $0.done || $0.date < today }.reversed()
 
         ZStack(alignment: .bottomTrailing) {
-            Screen(title: "Agenda", subtitle: "Notes, meetings and events") {
+            Screen(title: "Agenda", subtitle: "Notes, meetings and events", accessory: AnyView(modeSwitch)) {
+                if showCalendar {
+                    CalendarPanel { editing = $0 }
+                } else {
                 HStack(spacing: 10) {
                     ForEach(AgendaKind.allCases) { k in
                         let n = store.agenda.filter { $0.kind == k && !$0.done && $0.date >= today }.count
@@ -185,6 +204,7 @@ struct AgendaView: View {
                         }
                     }.buttonStyle(.plain)
                     if showPast { ForEach(Array(past)) { it in AgendaCard(item: it) { editing = $0 }.opacity(0.55) } }
+                }
                 }
                 Spacer(minLength: 70)
             }

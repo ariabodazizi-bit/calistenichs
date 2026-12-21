@@ -8,6 +8,7 @@ struct TenApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var focus: Category = .language
     @State private var tab = 0
+    @State private var showAssistant = false
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
@@ -17,6 +18,12 @@ struct TenApp: App {
                 SessionView(kind: $focus).tabItem { Label("Focus", systemImage: "timer") }.tag(3)
                 HistoryView().tabItem { Label("Stats", systemImage: "chart.bar.xaxis") }.tag(4)
             }
+            .overlay(alignment: .bottomLeading) {
+                Button { showAssistant = true } label: { RobotFace(size: 46) }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 16).padding(.bottom, 62)
+            }
+            .sheet(isPresented: $showAssistant) { AssistantView().environmentObject(store) }
             .tint(Theme.violet)
             .fontDesign(.rounded)
             .preferredColorScheme(.dark)
@@ -26,6 +33,7 @@ struct TenApp: App {
             .onReceive(store.$data.dropFirst()) { _ in GitHubSync.shared.schedule(store) }
             .onChange(of: phase) { _, p in
                 if p == .active {
+                    store.reload()
                     GitHubSync.shared.schedule(store, delay: 1)
                     if let t = store.data.timer { focus = t.kind; tab = 3 }
                 }
@@ -38,20 +46,22 @@ struct TenApp: App {
 // MARK: - Theme
 
 enum Theme {
-    static let pink = Color(hex: 0xFF5FA2)
-    static let violet = Color(hex: 0xA77BFF)
-    static let cyan = Color(hex: 0x4CD4FF)
-    static let accent = LinearGradient(colors: [pink, violet, cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let ring = AngularGradient(colors: [pink, violet, cyan, pink], center: .center)
+    // Maroon & black
+    static let maroon = Color(hex: 0x800020)
+    static let pink = Color(hex: 0xFF4D6D)    // bright rose highlight
+    static let violet = Color(hex: 0xC1121F)  // crimson (main tint)
+    static let cyan = Color(hex: 0xFFB3C1)    // soft blush
+    static let accent = LinearGradient(colors: [pink, violet, maroon], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let ring = AngularGradient(colors: [maroon, violet, pink, maroon], center: .center)
 }
 
 struct Backdrop: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(hex: 0x06060B), Color(hex: 0x100A22), Color(hex: 0x07131F)], startPoint: .top, endPoint: .bottom)
-            Circle().fill(Theme.pink.opacity(0.22)).frame(width: 320).blur(radius: 110).offset(x: -140, y: -320)
-            Circle().fill(Theme.cyan.opacity(0.16)).frame(width: 300).blur(radius: 120).offset(x: 160, y: 260)
-            Circle().fill(Theme.violet.opacity(0.18)).frame(width: 260).blur(radius: 110).offset(x: 140, y: -120)
+            LinearGradient(colors: [Color(hex: 0x000000), Color(hex: 0x0D0306), Color(hex: 0x050102)], startPoint: .top, endPoint: .bottom)
+            Circle().fill(Theme.maroon.opacity(0.55)).frame(width: 340).blur(radius: 120).offset(x: -150, y: -330)
+            Circle().fill(Theme.maroon.opacity(0.35)).frame(width: 300).blur(radius: 130).offset(x: 170, y: 280)
+            Circle().fill(Theme.violet.opacity(0.14)).frame(width: 240).blur(radius: 110).offset(x: 140, y: -120)
         }.ignoresSafeArea()
     }
 }
@@ -223,7 +233,7 @@ struct TodayView: View {
                     Card {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("🌙  Weekend").font(.title2.bold())
-                            Text("Friday and Saturday are off. No tasks, no log needed. Recharge for Sunday.").foregroundStyle(.secondary)
+                            Text("Friday and Saturday are off. Use today to plan next week in the Plan tab, or ask Ten (the little robot) to plan it with you. The plan locks on Sunday.").foregroundStyle(.secondary)
                         }
                     }
                 } else {
@@ -373,6 +383,16 @@ struct ProgramView: View {
                 Backdrop()
                 List {
                     Section {
+                        HStack(spacing: 12) {
+                            Image(systemName: store.isPlanLocked ? "lock.fill" : "lock.open.fill").font(.title3).foregroundStyle(Theme.pink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(store.isPlanLocked ? "Plan locked until Friday" : "Planning time").font(.headline)
+                                Text(store.isPlanLocked ? "Stick to it. You can still add notes, meetings and events in Agenda." : "Set next week's plan now. It locks on Sunday. Your assistant can help.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .listRowBackground(Theme.maroon.opacity(0.35))
+                    }
+                    Section {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(Day.order, id: \.self) { d in
@@ -388,7 +408,7 @@ struct ProgramView: View {
                     }
                     Section {
                         ForEach(items.wrappedValue) { it in
-                            Button { editing = it } label: {
+                            Button { if !store.isPlanLocked { editing = it } } label: {
                                 HStack(spacing: 12) {
                                     GlowIcon(category: it.category, size: 34)
                                     VStack(alignment: .leading) {
@@ -400,23 +420,27 @@ struct ProgramView: View {
                                 }
                             }
                         }
-                        .onDelete { items.wrappedValue.remove(atOffsets: $0) }
-                        .onMove { items.wrappedValue.move(fromOffsets: $0, toOffset: $1) }
+                        .onDelete(perform: store.isPlanLocked ? nil : { items.wrappedValue.remove(atOffsets: $0) })
+                        .onMove(perform: store.isPlanLocked ? nil : { items.wrappedValue.move(fromOffsets: $0, toOffset: $1) })
                         .listRowBackground(Color.white.opacity(0.06))
-                        Button { adding = true } label: { Label("Add task", systemImage: "plus.circle.fill").foregroundStyle(Theme.accent) }
-                            .listRowBackground(Color.white.opacity(0.06))
+                        if !store.isPlanLocked {
+                            Button { adding = true } label: { Label("Add task", systemImage: "plus.circle.fill").foregroundStyle(Theme.accent) }
+                                .listRowBackground(Color.white.opacity(0.06))
+                        }
                     } header: {
                         let total = items.wrappedValue.reduce(0) { $0 + $1.targetMinutes }
                         Text("\(Day.name(wd)) · \(fmtMin(total)) planned")
                     }
-                    Section {
-                        Button("Copy \(Day.name(wd)) to every day") { copyAlert = true }.listRowBackground(Color.white.opacity(0.06))
-                    } footer: { Text("Friday and Saturday are off, so they have no plan. Tap a task to edit, swipe to delete, Edit to reorder.") }
+                    if !store.isPlanLocked {
+                        Section {
+                            Button("Copy \(Day.name(wd)) to every day") { copyAlert = true }.listRowBackground(Color.white.opacity(0.06))
+                        } footer: { Text("Friday and Saturday are off. Tap a task to edit, swipe to delete, Edit to reorder.") }
+                    }
                 }
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Weekly plan")
-            .toolbar { EditButton() }
+            .toolbar { if !store.isPlanLocked { EditButton() } }
             .sheet(item: $editing) { it in
                 ItemEditor(item: it) { new in
                     if let i = items.wrappedValue.firstIndex(where: { $0.id == new.id }) { items.wrappedValue[i] = new }
@@ -500,6 +524,7 @@ struct SessionView: View {
     @Binding var kind: Category
     @State private var label = ""
     @State private var stopTick = 0
+    @State private var editingSession: Session?
 
     var goal: Binding<Int> {
         switch kind {
@@ -510,6 +535,10 @@ struct SessionView: View {
     }
 
     var body: some View {
+        timerBody.sheet(item: $editingSession) { sessionSheet($0) }
+    }
+
+    var timerBody: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = ctx.date
             let todayMin = store.sessionMinutes(kind, on: now)
@@ -599,7 +628,11 @@ struct SessionView: View {
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                         }
                         .frame(height: 140)
-                        Stepper("Daily goal: \(fmtMin(goal.wrappedValue))", value: goal, in: 5...300, step: 5).font(.subheadline)
+                        if store.isPlanLocked {
+                            Label("Daily goal: \(fmtMin(goal.wrappedValue)) · change it on Fri/Sat", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Stepper("Daily goal: \(fmtMin(goal.wrappedValue))", value: goal, in: 5...420, step: 5).font(.subheadline)
+                        }
                     }
                 }
 
@@ -607,7 +640,7 @@ struct SessionView: View {
                 let list = Array(store.data.sessions.filter { $0.kind == kind }.sorted { $0.date > $1.date }.prefix(30))
                 if list.isEmpty { Card { Text("No sessions yet. Hit Start.").foregroundStyle(.secondary) } }
                 ForEach(list) { s in
-                    Card(padding: 14) {
+                    Button { editingSession = s } label: { Card(padding: 14) {
                         HStack {
                             GlowIcon(category: kind, size: 32)
                             VStack(alignment: .leading) {
@@ -616,13 +649,20 @@ struct SessionView: View {
                             }
                             Spacer()
                             Text(fmtMin(s.minutes)).font(.headline).foregroundStyle(kind.color)
+                            Image(systemName: "slider.horizontal.3").font(.caption).foregroundStyle(.secondary)
                         }
-                    }
-                    .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { store.deleteSession(s.id) } }
+                    } }.buttonStyle(.plain)
                 }
-                if !list.isEmpty { Text("Long-press a session to delete it.").font(.caption2).foregroundStyle(.secondary) }
+                if !list.isEmpty { Text("Tap a session to change or delete it. Max 7h per subject a day.").font(.caption2).foregroundStyle(.secondary) }
             }
         }
+    }
+
+    func sessionSheet(_ s: Session) -> some View {
+        SessionEditor(session: s, maxMinutes: store.remainingToday(s.kind, on: s.date, excluding: s.id)) { m in
+            store.updateSession(s.id, minutes: m)
+        } onDelete: { store.deleteSession(s.id) }
+        .presentationDetents([.height(320)])
     }
 
     var switcher: some View {
@@ -816,5 +856,47 @@ struct WeekCard: View {
                 }
             }
         }
+    }
+}
+
+
+// MARK: - Session editor
+
+struct SessionEditor: View {
+    @Environment(\.dismiss) var dismiss
+    let session: Session
+    let maxMinutes: Int
+    var onSave: (Int) -> Void
+    var onDelete: () -> Void
+    @State private var minutes = 0
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            VStack(spacing: 16) {
+                Text(session.label.isEmpty ? session.kind.title : session.label).font(.headline)
+                Text(fmtMin(minutes)).font(.system(size: 44, weight: .heavy, design: .rounded)).foregroundStyle(Theme.accent)
+                HStack(spacing: 10) {
+                    ForEach([-60, -15, -5, 5, 15, 60], id: \.self) { d in
+                        Button { minutes = min(max(0, minutes + d), max(0, maxMinutes)) } label: {
+                            Text(d > 0 ? "+\(d)" : "\(d)").font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 40)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.08)))
+                        }.buttonStyle(.plain)
+                    }
+                }
+                Text("Max \(fmtMin(max(0, maxMinutes))) for this session (7h per subject a day).").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    Button(role: .destructive) { onDelete(); dismiss() } label: {
+                        Label("Delete", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 46)
+                    }.buttonStyle(.bordered).tint(.red)
+                    Button { onSave(minutes); dismiss() } label: {
+                        Text("Save").bold().frame(maxWidth: .infinity, minHeight: 46)
+                            .background(Capsule().fill(Theme.accent)).foregroundStyle(.white)
+                    }.buttonStyle(.plain)
+                }
+            }.padding(20)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { minutes = min(session.minutes, max(0, maxMinutes)) }
     }
 }
