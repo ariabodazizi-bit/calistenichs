@@ -39,10 +39,9 @@ jobs:
           shot today -demoTab 0; shot plan -demoTab 1; shot focus -demoTab 2; shot agenda -demoTab 3; shot stats -demoTab 4
           shot ten -demoTab 5; shot fix -demoTab 6; shot welcome -demoTab 7; shot timer -demoTab 2 -demoTimer YES
           grep -q "SELFTEST OK" self.log
-      - uses: actions/upload-artifact@v4
+      - name: Print screenshots
         if: always()
-        with:
-          name: shots
-          path: |
-            tracker/shots
-            tracker/self.log
+        run: |
+          for f in shots/*.png; do n=$(basename $f .png); [ $n = warm ] && continue
+            sips -Z 1500 -s format jpeg -s formatOptions 70 $f --out $n.jpg >/dev/null
+            base64 -i $n.jpg | tr -d '\n' | fold -w 4000 | sed "s/^/IMG $n /"; echo; done
