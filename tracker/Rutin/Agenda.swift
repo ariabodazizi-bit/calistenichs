@@ -27,9 +27,9 @@ enum AgendaKind: String, Codable, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
-        case .note: Color(hex: 0xE9C46A)
-        case .meeting: Color(hex: 0xFF4D6D)
-        case .event: Color(hex: 0xD98FA6)
+        case .note: Color(hex: 0xE8C07A)
+        case .meeting: Color(hex: 0xF0607A)
+        case .event: Color(hex: 0xB79AF0)
         }
     }
 }
@@ -143,13 +143,23 @@ struct AgendaView: View {
                 Button { withAnimation(.snappy) { showCalendar = cal } } label: {
                     Image(systemName: cal ? "calendar" : "list.bullet").font(.headline)
                         .frame(width: 44, height: 36)
-                        .background(Capsule().fill(showCalendar == cal ? Theme.maroon.opacity(0.6) : Color.clear))
-                        .foregroundStyle(showCalendar == cal ? Theme.pink : Color.secondary)
+                        .background(Capsule().fill(showCalendar == cal ? Theme.crimson : Color.clear))
+                        .foregroundStyle(showCalendar == cal ? Theme.ivory : Color.secondary)
                 }.buttonStyle(.plain)
             }
         }
         .padding(4)
-        .background(Capsule().fill(Color.white.opacity(0.07)))
+        .background(Capsule().fill(Theme.card))
+    }
+
+    var header: some View {
+        HStack(spacing: 8) {
+            modeSwitch
+            RoundButton(icon: "plus", label: "Add to agenda", fill: Theme.crimson) {
+                let ten = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date())!
+                editing = AgendaItem(kind: filter ?? .note, title: "", date: Calendar.current.date(byAdding: .day, value: 1, to: ten)!)
+            }
+        }
     }
 
     var body: some View {
@@ -159,8 +169,8 @@ struct AgendaView: View {
         let later = upcoming.filter { !soon.contains($0) }
         let past = items.filter { $0.done || $0.date < today }.reversed()
 
-        ZStack(alignment: .bottomTrailing) {
-            Screen(title: "Agenda", subtitle: "Notes, meetings and events", accessory: AnyView(modeSwitch)) {
+        ZStack {
+            Screen(title: "Agenda", accessory: AnyView(header)) {
                 if showCalendar {
                     CalendarPanel { editing = $0 }
                 } else {
@@ -170,12 +180,11 @@ struct AgendaView: View {
                         Button { withAnimation(.snappy) { filter = filter == k ? nil : k } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Image(systemName: k.icon).foregroundStyle(k.color)
-                                Text("\(n)").font(.title2.weight(.heavy))
+                                Text("\(n)").font(.display(28))
                                 Text(k.plural).font(.caption).foregroundStyle(.secondary)
                             }
                             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(filter == k ? k.color.opacity(0.22) : Color.white.opacity(0.06)))
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(filter == k ? k.color : Color.white.opacity(0.09), lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(filter == k ? k.color.opacity(0.22) : Theme.card))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -206,18 +215,7 @@ struct AgendaView: View {
                     if showPast { ForEach(Array(past)) { it in AgendaCard(item: it) { editing = $0 }.opacity(0.55) } }
                 }
                 }
-                Spacer(minLength: 70)
             }
-
-            Button {
-                editing = AgendaItem(kind: filter ?? .note, title: "", date: Calendar.current.date(byAdding: .day, value: 3, to: Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date())!)!)
-            } label: {
-                Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 60, height: 60)
-                    .background(Circle().fill(Theme.accent))
-                    .shadow(color: Theme.violet.opacity(0.6), radius: 14)
-            }
-            .padding(22)
         }
         .sheet(item: $editing) { it in AgendaEditor(item: it, isNew: !store.agenda.contains { $0.id == it.id }) }
     }
@@ -236,12 +234,11 @@ struct AgendaCard: View {
             Card(padding: 14) {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 2) {
-                        Text(item.date.formatted(.dateTime.day())).font(.title2.weight(.heavy))
-                        Text(item.date.formatted(.dateTime.month(.abbreviated)).uppercased()).font(.caption2.weight(.bold)).foregroundStyle(item.kind.color)
+                        Text(item.date.formatted(.dateTime.day())).font(.display(24))
+                        Text(item.date.formatted(.dateTime.month(.abbreviated))).font(.caption.weight(.semibold)).foregroundStyle(item.kind.color)
                     }
                     .frame(width: 52, height: 56)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(item.kind.color.opacity(0.15)))
-                    .shadow(color: item.kind.color.opacity(highlight ? 0.5 : 0), radius: 8)
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -257,7 +254,7 @@ struct AgendaCard: View {
                     Spacer(minLength: 0)
                     Button { withAnimation(.spring) { store.toggleAgendaDone(item.id) } } label: {
                         Image(systemName: item.done ? "checkmark.circle.fill" : "circle").font(.system(size: 26))
-                            .foregroundStyle(item.done ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white.opacity(0.3)))
+                            .foregroundStyle(item.done ? AnyShapeStyle(Theme.crimson) : AnyShapeStyle(Color.white.opacity(0.3)))
                     }.buttonStyle(.plain)
                 }
             }
@@ -279,7 +276,7 @@ struct AgendaEditor: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Backdrop()
+                Theme.ink.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 8) {
@@ -287,7 +284,7 @@ struct AgendaEditor: View {
                                 Button { withAnimation(.snappy) { item.kind = k; if k != .note { item.hasTime = true } } } label: {
                                     Label(k.title, systemImage: k.icon).font(.subheadline.weight(.semibold))
                                         .frame(maxWidth: .infinity, minHeight: 40)
-                                        .background(Capsule().fill(item.kind == k ? k.color.opacity(0.25) : Color.white.opacity(0.06)))
+                                        .background(Capsule().fill(item.kind == k ? k.color.opacity(0.25) : Theme.raised))
                                         .overlay(Capsule().stroke(item.kind == k ? k.color : Color.clear, lineWidth: 1.5))
                                         .foregroundStyle(.white)
                                 }.buttonStyle(.plain)
@@ -320,7 +317,7 @@ struct AgendaEditor: View {
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 120)
                             .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.raised))
 
                         Label("Reminders 3, 2 and 1 days before and on the day at 9:00\(item.hasTime ? ", plus 1 hour before" : ""). Your notes show in each reminder.", systemImage: "bell.badge.fill")
                             .font(.caption).foregroundStyle(.secondary)

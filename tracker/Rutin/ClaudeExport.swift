@@ -7,7 +7,8 @@ extension Store {
     func claudeSummary() -> String {
         var s = "# 10/10 data\n\nGenerated: \(Date().formatted(date: .abbreviated, time: .shortened))\n"
         s += "Week runs Sunday to Thursday. Friday and Saturday are off.\n"
-        s += "Goals: Language \(data.languageGoal) min/day, Physics \(data.physicsGoal) min/day. Current streak: \(streak()) days.\n\n## Weekly plan\n"
+        if let st = data.startDate { s += "Started: \(Day.pretty(st)).\n" }
+        s += "Current streak: \(streak()) days.\n\n## Weekly plan\n"
         for wd in Day.order {
             let items = (data.program[String(wd)] ?? []).map { "\($0.title) [\($0.category.title)] \($0.targetMinutes > 0 ? fmtMin($0.targetMinutes) : "check")" }
             s += "- \(Day.name(wd)): \(items.isEmpty ? "-" : items.joined(separator: "; "))\n"
@@ -15,16 +16,17 @@ extension Store {
         let start = Day.weekStart(Date())
         for w in 0..<4 {
             let ws = Day.cal.date(byAdding: .day, value: -7 * w, to: start)!
+            if let st = data.startDate, ws < Day.weekStart(st) { break }
             let k = weekKey(ws)
             s += "\n## Week of \(Day.pretty(ws))\n"
             s += "Week rating: \(data.weekRatings[k].map { "\($0)/10" } ?? "-")"
             if let a = weekAverage(ws) { s += ", daily average: \(String(format: "%.1f", a))" }
             if let n = data.weekNotes[k], !n.isEmpty { s += "\nWeek note: \(n)" }
             s += "\n"
-            for d in Day.weekDays(ws) where !Day.isRest(d) && d <= Date() {
+            for d in Day.weekDays(ws) where !Day.isRest(d) && d <= Date() && !isBeforeStart(d) {
                 let l = log(d)
                 let cats = Category.allCases.compactMap { c -> String? in
-                    let m = categoryMinutes(c, on: d); return m > 0 ? "\(c.title) \(m)min" : nil
+                    let m = minutes(c, on: d); return m > 0 ? "\(c.title) \(m)min" : nil
                 }
                 let undone = plan(for: d).filter { !isDone($0, on: d) }.map(\.title)
                 s += "- \(Day.pretty(d)): \(Int(progress(d) * 100))% done, rating \(l.rating.map { "\($0)/10" } ?? "-")"
@@ -46,7 +48,7 @@ extension Store {
         }
         let recent = data.sessions.filter { $0.date > Date().addingTimeInterval(-28 * 86400) && !$0.label.isEmpty }
         if !recent.isEmpty {
-            s += "\n## Language / Physics sessions (last 4 weeks)\n"
+            s += "\n## Focus sessions (last 4 weeks)\n"
             for sess in recent.sorted(by: { $0.date > $1.date }) {
                 s += "- \(Day.key(sess.date)) \(sess.kind.title) · \(sess.label) · \(sess.minutes) min\n"
             }
@@ -61,19 +63,19 @@ struct ExportForClaudeIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        let text = Store().claudeSummary()
+        let text = Store.shared.claudeSummary()
         return .result(value: IntentFile(data: Data(text.utf8), filename: "10of10-summary.md", type: .plainText))
     }
 }
 
 struct FocusRunningIntent: AppIntent {
     static var title: LocalizedStringResource = "Is focus timer running"
-    static var description = IntentDescription("Opens 10/10 by itself while a Language or Physics timer is running. Does nothing otherwise.")
+    static var description = IntentDescription("Opens 10/10 by itself while a focus timer is running. Does nothing otherwise.")
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        let running = Store().data.timer != nil
+        let running = Store.shared.data.timer != nil
         if running { try await continueInForeground(alwaysConfirm: false) }
         return .result(value: running)
     }

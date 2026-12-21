@@ -34,13 +34,13 @@ struct CalendarPanel: View {
             Card(padding: 14) {
                 VStack(spacing: 10) {
                     HStack {
-                        Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
+                        Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                         Spacer()
-                        Text(month.formatted(.dateTime.month(.wide).year())).font(.headline)
+                        Text(month.formatted(.dateTime.month(.wide).year())).font(.display(20))
                         Spacer()
-                        Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
+                        Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
                     }
-                    .buttonStyle(.plain).foregroundStyle(Theme.pink)
+                    .buttonStyle(.plain).foregroundStyle(Theme.rose)
 
                     let cols = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
                     LazyVGrid(columns: cols, spacing: 6) {
@@ -55,7 +55,7 @@ struct CalendarPanel: View {
                         legend(AgendaKind.note.color, "Note")
                         legend(AgendaKind.meeting.color, "Meeting")
                         legend(AgendaKind.event.color, "Event")
-                        HStack(spacing: 4) { RoundedRectangle(cornerRadius: 3).stroke(Theme.pink, lineWidth: 1).frame(width: 10, height: 10); Text("Get ready").font(.caption2) }
+                        HStack(spacing: 4) { RoundedRectangle(cornerRadius: 3).stroke(Theme.rose, lineWidth: 1).frame(width: 10, height: 10); Text("Get ready").font(.caption2) }
                     }.foregroundStyle(.secondary)
                 }
             }
@@ -87,8 +87,8 @@ struct CalendarPanel: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSel ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(isToday ? Theme.maroon.opacity(0.45) : Color.white.opacity(0.03))))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ready && !isSel ? Theme.pink.opacity(0.7) : Color.clear, lineWidth: 1))
+                .fill(isSel ? AnyShapeStyle(Theme.crimson) : AnyShapeStyle(isToday ? Theme.raised : Color.clear)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ready && !isSel ? Theme.rose.opacity(0.7) : Color.clear, lineWidth: 1))
         }.buttonStyle(.plain)
     }
 
@@ -100,7 +100,7 @@ struct CalendarPanel: View {
         if !pr.isEmpty {
             Card(padding: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Get ready for", systemImage: "exclamationmark.circle.fill").font(.headline).foregroundStyle(Theme.pink)
+                    Label("Get ready for", systemImage: "exclamationmark.circle.fill").font(.headline).foregroundStyle(Theme.rose)
                     ForEach(pr, id: \.0.id) { p in
                         let it = p.0, n = p.1
                         HStack {
@@ -115,7 +115,7 @@ struct CalendarPanel: View {
         }
         ForEach(its) { AgendaCard(item: $0, highlight: true, onTap: onEdit) }
         if Day.isRest(d) {
-            Card { Text("🌙 Weekend. No plan. Good day to plan next week.").foregroundStyle(.secondary) }
+            Card { Text("Day off. Nothing planned.").foregroundStyle(.secondary) }
         } else if !plan.isEmpty {
             Card(padding: 14) {
                 VStack(alignment: .leading, spacing: 8) {

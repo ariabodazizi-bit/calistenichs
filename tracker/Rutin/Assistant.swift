@@ -2,65 +2,6 @@ import SwiftUI
 import AVFoundation
 import AppIntents
 
-// MARK: - Robot avatar
-
-struct RobotFace: View {
-    var size: CGFloat = 46
-    var thinking = false
-    @State private var blink = false
-    @State private var glow = false
-
-    var body: some View {
-        ZStack {
-            // antenna
-            VStack(spacing: 0) {
-                Circle().fill(Theme.pink).frame(width: size * 0.13, height: size * 0.13)
-                    .shadow(color: Theme.pink, radius: glow ? 6 : 2)
-                Rectangle().fill(Color(hex: 0x5A0016)).frame(width: max(1.5, size * 0.04), height: size * 0.14)
-            }
-            .offset(y: -size * 0.47)
-            // head
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: 0x9B1030), Theme.maroon, Color(hex: 0x2A0009)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: size * 0.26, style: .continuous).stroke(Theme.pink.opacity(0.55), lineWidth: max(1, size * 0.025)))
-                .frame(width: size, height: size * 0.8)
-            // ears
-            HStack { Capsule().fill(Color(hex: 0x5A0016)).frame(width: size * 0.07, height: size * 0.26); Spacer(); Capsule().fill(Color(hex: 0x5A0016)).frame(width: size * 0.07, height: size * 0.26) }
-                .frame(width: size * 1.12)
-            // visor + eyes
-            RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
-                .fill(Color.black)
-                .frame(width: size * 0.74, height: size * 0.38)
-                .overlay(
-                    HStack(spacing: size * 0.16) {
-                        eye
-                        eye
-                    }
-                )
-                .offset(y: -size * 0.02)
-        }
-        .frame(width: size * 1.15, height: size * 1.1)
-        .offset(y: size * 0.06)
-        .shadow(color: Theme.maroon.opacity(0.9), radius: size * 0.2)
-        .task {
-            withAnimation(.easeInOut(duration: 1.4).repeatForever()) { glow = true }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64.random(in: 2_200_000_000...4_200_000_000))
-                withAnimation(.easeInOut(duration: 0.08)) { blink = true }
-                try? await Task.sleep(nanoseconds: 120_000_000)
-                withAnimation(.easeInOut(duration: 0.08)) { blink = false }
-            }
-        }
-    }
-
-    var eye: some View {
-        Capsule()
-            .fill(Theme.pink)
-            .frame(width: size * 0.13, height: blink ? max(1.5, size * 0.03) : (thinking ? size * 0.07 : size * 0.17))
-            .shadow(color: Theme.pink, radius: size * 0.08)
-    }
-}
-
 // MARK: - Store helpers used by the assistant (and Siri)
 
 extension Store {
@@ -80,8 +21,7 @@ extension Store {
         let cal = Calendar.current
         var s = "\(d.formatted(.dateTime.weekday(.wide).month(.wide).day())):\n"
         if Day.isRest(d) {
-            s += "Weekend, no plan. "
-            s += "Plan for next week can be edited today.\n"
+            s += "Day off, no plan.\n"
         } else {
             let plan = plan(for: d)
             if plan.isEmpty { s += "No plan tasks.\n" }
@@ -131,22 +71,50 @@ extension Store {
             when = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
         }
         saveAgenda(AgendaItem(kind: k, title: title, notes: notes ?? "", date: when, hasTime: hasTime, place: place ?? ""))
-        return "Added \(k.title.lowercased()) '\(title)' on \(date)\(hasTime ? " at \(time!)" : ""). Reminders set for 3, 2, 1 days before and on the day."
+        return "Added \(k.title.lowercased()) '\(title)' on \(date)\(hasTime ? " at \(time!)" : ""). I'll remind you 3, 2 and 1 days before, and on the day."
     }
 
     func setPlanDay(weekday: String, tasks: [[String: Any]]) -> String {
-        if isPlanLocked { return "Error: the plan is locked from Sunday to Thursday. It can only be changed on Friday or Saturday." }
-        guard let wd = (1...7).first(where: { Day.name($0).lowercased() == weekday.lowercased() }), Day.order.contains(wd) else {
+        if isPlanLocked { return "Error: the weekly plan is locked. It can only be changed on Sunday. Today's goal can still be changed with set_today_goal." }
+        guard let wd = Day.order.first(where: { Day.name($0).lowercased() == weekday.lowercased() }) else {
             return "Error: weekday must be Sunday, Monday, Tuesday, Wednesday or Thursday."
         }
+        let old = data.program[String(wd)] ?? []
         let items: [PlanItem] = tasks.compactMap { t in
             guard let title = t["title"] as? String else { return nil }
-            let cat = Category.allCases.first { $0.title.lowercased() == (t["category"] as? String ?? "").lowercased() } ?? .other
-            let mins = (t["minutes"] as? Int) ?? Int((t["minutes"] as? Double) ?? 0)
-            return PlanItem(title: title, category: cat, targetMinutes: max(0, min(420, mins)))
+            let cat = Self.subject(t["category"] as? String) ?? .other
+            var it = PlanItem(title: title, category: cat, targetMinutes: max(0, min(Self.maxDaily, Self.int(t["minutes"]) ?? 0)))
+            // Same task keeps its id, so ticks and goal changes stay with it.
+            if let o = old.first(where: { $0.title.lowercased() == title.lowercased() && $0.category == cat }) { it.id = o.id }
+            return it
         }
         data.program[String(wd)] = items
-        return "Saved \(Day.name(wd)): \(items.map(\.title).joined(separator: ", "))."
+        return "\(Day.name(wd)): \(items.map { $0.targetMinutes > 0 ? "\($0.title) \(fmtMin($0.targetMinutes))" : $0.title }.joined(separator: ", "))"
+    }
+
+    static func subject(_ s: String?) -> Category? { Category.allCases.first { $0.title.lowercased() == (s ?? "").lowercased() } }
+    static func int(_ v: Any?) -> Int? { (v as? Int) ?? (v as? Double).map { Int($0) } ?? (v as? String).flatMap { Int($0) } }
+
+    func changeTime(_ c: Category, mode: String, minutes m: Int) -> String {
+        let now = Date()
+        let before = minutes(c, on: now)
+        switch mode {
+        case "set": setTotal(c, on: now, to: m)
+        case "remove": setTotal(c, on: now, to: before - m)
+        default: addSession(c, label: "", minutes: m)
+        }
+        let after = minutes(c, on: now)
+        if after == before && mode != "set" { return mode == "remove" ? "There's no \(c.title) time to remove today." : "\(c.title) is already at the 8 hour limit today." }
+        let g = goal(c, on: now)
+        return "\(c.title) is now \(fmtMin(after)) today\(g > 0 ? (after >= g ? ". Goal reached!" : ", \(fmtMin(g - after)) to go.") : ".")"
+    }
+
+    func changeGoal(_ c: Category, title: String?, minutes m: Int) -> String {
+        let now = Date()
+        let items = plan(for: now).filter { $0.category == c && $0.targetMinutes > 0 }
+        guard let it = items.first(where: { $0.title.lowercased() == (title ?? "").lowercased() }) ?? items.first else { return "Error: \(c.title) has no timed task today." }
+        setGoal(it, to: m, on: now)
+        return "Today's goal for \(it.title) is now \(fmtMin(min(Self.maxDaily, max(5, m)))). Your weekly plan didn't change."
     }
 }
 
@@ -155,7 +123,7 @@ extension Store {
 struct ChatLine: Identifiable, Equatable {
     let id = UUID()
     let fromUser: Bool
-    let text: String
+    var text: String
 }
 
 @MainActor
@@ -181,13 +149,29 @@ final class AssistantBrain: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "ai.gemini.pref") }
     }
 
-    /// Asks Google which Flash models this key can use (cached for a day). Lite (fastest) first, newest first.
+    /// The models to try, fastest first. Answers right away from the saved list and refreshes it in the background.
     static func geminiModels(key: String) async -> [String] {
         let d = UserDefaults.standard
-        if let cached = d.stringArray(forKey: "ai.gemini.models"), !cached.isEmpty,
-           let t = d.object(forKey: "ai.gemini.modelsAt") as? Date, Date().timeIntervalSince(t) < 86400 {
+        if let cached = d.stringArray(forKey: "ai.gemini.models"), !cached.isEmpty {
+            let t = d.object(forKey: "ai.gemini.modelsAt") as? Date ?? .distantPast
+            if Date().timeIntervalSince(t) > 86400 { Task { _ = await fetchGeminiModels(key: key) } }
             return cached
         }
+        return await fetchGeminiModels(key: key)
+    }
+
+    /// Opens the connection while the chat is appearing, so the first answer doesn't wait for it.
+    func warmUp() {
+        guard Self.provider == "gemini" else { return }
+        let key = geminiKey
+        Task { _ = await Self.fetchGeminiModels(key: key) }
+    }
+
+    /// Busy or rate-limited models are skipped until this time.
+    private static var restUntil: [String: Date] = [:]
+
+    static func fetchGeminiModels(key: String) async -> [String] {
+        let d = UserDefaults.standard
         var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")!)
         req.timeoutInterval = 10
         req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
@@ -247,55 +231,77 @@ final class AssistantBrain: ObservableObject {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !thinking else { return }
         lines.append(ChatLine(fromUser: true, text: t))
+        // Simple things are answered on the phone, with no waiting.
+        if let quick = Self.instantAnswer(t, store: store) {
+            finish(quick, user: t)
+            return
+        }
+        guard hasAI else { finish(Self.localAnswer(t, store: store), user: t); return }
         thinking = true
-        let reply: String
-        if Self.provider == "gemini" {
-            var h = gHistory
-            h.append(["role": "user", "parts": [["text": t]]])
-            if h.count > 40 {
-                h = Array(h.suffix(20))
-                while let f = h.first, (f["role"] as? String) != "user" || ((f["parts"] as? [[String: Any]])?.first?["text"] == nil) { h.removeFirst() }
-            }
-            do {
-                reply = try await Self.runGemini(history: &h, store: store, key: geminiKey)
+        let line = ChatLine(fromUser: false, text: "")
+        lines.append(line)
+        let show: (String) -> Void = { [weak self] s in
+            guard let self, let i = self.lines.firstIndex(where: { $0.id == line.id }) else { return }
+            self.lines[i].text = s
+        }
+        var reply: String
+        do {
+            if Self.provider == "gemini" {
+                var h = gHistory
+                h.append(["role": "user", "parts": [["text": t]]])
+                if h.count > 24 {
+                    h = Array(h.suffix(14))
+                    while let f = h.first, (f["role"] as? String) != "user" || ((f["parts"] as? [[String: Any]])?.first?["text"] == nil) { h.removeFirst() }
+                }
+                reply = try await Self.runGemini(history: &h, store: store, key: geminiKey, onText: show)
                 gHistory = h
-            } catch {
-                reply = "⚠️ \(error.localizedDescription)"
-            }
-        } else if hasAI {
-            var h = history
-            h.append(["role": "user", "content": t])
-            if h.count > 40 {
-                h = Array(h.suffix(20))
-                while let f = h.first, (f["role"] as? String) != "user" || !(f["content"] is String) { h.removeFirst() }
-            }
-            do {
+            } else {
+                var h = history
+                h.append(["role": "user", "content": t])
+                if h.count > 40 {
+                    h = Array(h.suffix(20))
+                    while let f = h.first, (f["role"] as? String) != "user" || !(f["content"] is String) { h.removeFirst() }
+                }
                 reply = try await Self.runClaude(history: &h, store: store, key: apiKey, model: model)
                 history = h
-            } catch {
-                reply = "⚠️ \(error.localizedDescription)"
             }
-        } else {
-            reply = Self.localAnswer(t, store: store)
+        } catch {
+            reply = error.localizedDescription
         }
+        show(reply)
         thinking = false
+        if speak { say(reply) }
+    }
+
+    private func finish(_ reply: String, user: String) {
         lines.append(ChatLine(fromUser: false, text: reply))
+        // Keep the AI in the loop about what was said.
+        gHistory.append(["role": "user", "parts": [["text": user]]])
+        gHistory.append(["role": "model", "parts": [["text": reply]]])
+        history.append(["role": "user", "content": user])
+        history.append(["role": "assistant", "content": reply])
         if speak { say(reply) }
     }
 
     func say(_ text: String) {
         let u = AVSpeechUtterance(string: text.replacingOccurrences(of: "*", with: ""))
-        u.voice = AVSpeechSynthesisVoice(language: "en-US")
+        u.voice = Self.bestVoice
         u.rate = 0.52
         synth.stopSpeaking(at: .immediate)
         synth.speak(u)
     }
 
+    /// The most natural English voice installed on the phone.
+    private static let bestVoice: AVSpeechSynthesisVoice? = AVSpeechSynthesisVoice.speechVoices()
+        .filter { $0.language == "en-US" && !$0.voiceTraits.contains(.isNoveltyVoice) }
+        .max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language: "en-US")
+
     /// One-shot answer (used by Siri).
     static func answer(_ q: String, store: Store) async -> String {
+        if let quick = instantAnswer(q, store: store) { return quick }
         if provider == "gemini" {
             var g: [[String: Any]] = [["role": "user", "parts": [["text": q]]]]
-            do { return try await runGemini(history: &g, store: store, key: UserDefaults.standard.string(forKey: "ai.gemini") ?? "") }
+            do { return try await runGemini(history: &g, store: store, key: UserDefaults.standard.string(forKey: "ai.gemini") ?? "", onText: { _ in }) }
             catch { return localAnswer(q, store: store) }
         }
         let key = UserDefaults.standard.string(forKey: "ai.key") ?? ""
@@ -331,35 +337,74 @@ final class AssistantBrain: ObservableObject {
         return [["functionDeclarations": decls]]
     }
 
+    /// One streamed request. Calls onText with the text so far as it arrives.
+    private static func stream(_ model: String, body: [String: Any], thinking: Bool, key: String, onText: (String) -> Void) async throws -> (code: Int, parts: [[String: Any]], error: String) {
+        var b = body
+        if thinking {
+            // As little thinking as each model allows. That is most of the speed.
+            let config: [String: Any] = model.contains("2.5") ? ["thinkingBudget": 0] : ["thinkingLevel": model.contains("lite") ? "minimal" : "low"]
+            b["generationConfig"] = ["thinkingConfig": config]
+        }
+        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 12
+        req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: b)
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code != 200 {
+            var raw = ""
+            for try await l in bytes.lines { raw += l; if raw.count > 8000 { break } }
+            let json = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
+            return (code, [], (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)")
+        }
+        var parts: [[String: Any]] = []
+        var text = ""
+        for try await l in bytes.lines where l.hasPrefix("data:") {
+            guard let json = (try? JSONSerialization.jsonObject(with: Data(l.dropFirst(5).utf8))) as? [String: Any],
+                  let cand = (json["candidates"] as? [[String: Any]])?.first,
+                  let new = (cand["content"] as? [String: Any])?["parts"] as? [[String: Any]] else { continue }
+            for p in new {
+                let plain = p.count == 1 && p["text"] is String
+                if plain, let last = parts.last, last.count == 1, let a = last["text"] as? String {
+                    parts[parts.count - 1] = ["text": a + (p["text"] as? String ?? "")]
+                } else {
+                    parts.append(p) // signed parts and calls must go back exactly as they came
+                }
+                if (p["thought"] as? Bool) != true, let s = p["text"] as? String, !s.isEmpty { text += s; onText(text) }
+            }
+        }
+        return (200, parts, "")
+    }
+
     @MainActor
-    static func runGemini(history: inout [[String: Any]], store: Store, key: String) async throws -> String {
-        for _ in 0..<8 {
+    static func runGemini(history: inout [[String: Any]], store: Store, key: String, onText: (String) -> Void) async throws -> String {
+        let system = systemPrompt() + "\n\n" + context(store)
+        for _ in 0..<6 {
             let body: [String: Any] = [
-                "systemInstruction": ["parts": [["text": systemPrompt()]]],
+                "systemInstruction": ["parts": [["text": system]]],
                 "contents": history,
                 "tools": geminiTools,
             ]
-            var code = 0
-            var json: [String: Any] = [:]
-            // Try each free model; retry busy (503/500) and rate-limited (429) answers on the next one.
             var order = await geminiModels(key: key)
             if let p = geminiPreferred, let i = order.firstIndex(of: p) { order.remove(at: i); order.insert(p, at: 0) }
+            let awake = order.filter { (restUntil[$0] ?? .distantPast) < Date() }
+            if !awake.isEmpty { order = awake }
+            var code = 0
+            var parts: [[String: Any]] = []
+            var message = ""
             attempts: for (i, model) in order.enumerated() {
-                var b = body
-                if model == "gemini-2.5-flash" { b["generationConfig"] = ["thinkingConfig": ["thinkingBudget": 0]] } // no slow thinking
-                let payload = try JSONSerialization.data(withJSONObject: b)
-                var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
-                req.httpMethod = "POST"
-                req.timeoutInterval = 20
-                req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
-                req.setValue("application/json", forHTTPHeaderField: "content-type")
-                req.httpBody = payload
                 do {
-                    let (data, resp) = try await URLSession.shared.data(for: req)
-                    code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                    var r = try await stream(model, body: body, thinking: true, key: key, onText: onText)
+                    if r.code == 400, !r.error.lowercased().contains("api key") {
+                        r = try await stream(model, body: body, thinking: false, key: key, onText: onText) // model without that thinking setting
+                    }
+                    (code, parts, message) = (r.code, r.parts, r.error)
                 } catch {
                     code = -1
+                    onText("")
+                    restUntil[model] = Date().addingTimeInterval(60)
                     if i == order.count - 1 { throw error }
                     continue attempts
                 }
@@ -370,41 +415,44 @@ final class AssistantBrain: ObservableObject {
                 case 401, 403:
                     break attempts
                 case 400:
-                    let m = ((json["error"] as? [String: Any])?["message"] as? String ?? "").lowercased()
-                    if m.contains("api key") { break attempts }
+                    if message.lowercased().contains("api key") { break attempts }
                     if model == geminiPreferred { geminiPreferred = nil }
-                    UserDefaults.standard.removeObject(forKey: "ai.gemini.modelsAt") // refresh list next time
-                    continue attempts
+                case 404:
+                    UserDefaults.standard.removeObject(forKey: "ai.gemini.models") // fetch a new list next time
+                    if model == geminiPreferred { geminiPreferred = nil }
                 default:
-                    if code == 404 { UserDefaults.standard.removeObject(forKey: "ai.gemini.modelsAt") }
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    continue attempts
+                    restUntil[model] = Date().addingTimeInterval(60)
                 }
             }
             guard code == 200 else {
-                let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
-                if code == 400 && msg.lowercased().contains("api key") { throw AIError(errorDescription: "Gemini key is wrong. Check it in Ten's settings.") }
-                if code == 429 || code == 503 || code == 500 { throw AIError(errorDescription: "Gemini is busy or the free limit is reached. Try again in a minute.") }
-                throw AIError(errorDescription: msg)
+                if message.lowercased().contains("api key") || code == 401 { throw AIError(errorDescription: "Your Gemini key doesn't work. Check it in Settings, Ten.") }
+                if code == 429 || code >= 500 { throw AIError(errorDescription: "Gemini is busy or today's free limit is used up. Try again in a minute.") }
+                throw AIError(errorDescription: message)
             }
-            guard let cand = (json["candidates"] as? [[String: Any]])?.first,
-                  let content = cand["content"] as? [String: Any] else {
-                return "Beep. I can't answer that one."
-            }
-            let parts = content["parts"] as? [[String: Any]] ?? []
-            history.append(["role": "model", "parts": parts]) // keep parts unchanged (thought signatures)
+            if parts.isEmpty { return "I can't answer that one. Try asking another way." }
+            history.append(["role": "model", "parts": parts])
+            let text = parts.compactMap { ($0["thought"] as? Bool) == true ? nil : $0["text"] as? String }.joined()
             let calls = parts.compactMap { $0["functionCall"] as? [String: Any] }
-            if !calls.isEmpty {
-                let responses: [[String: Any]] = calls.map { c in
-                    let name = c["name"] as? String ?? ""
-                    let out = runTool(name, c["args"] as? [String: Any] ?? [:], store: store)
-                    return ["functionResponse": ["name": name, "response": ["result": out]]]
-                }
-                history.append(["role": "user", "parts": responses])
-                continue
+            if calls.isEmpty { return text.isEmpty ? "Done." : text }
+
+            var outs: [String] = []
+            var answered = true
+            let responses: [[String: Any]] = calls.map { c in
+                let name = c["name"] as? String ?? ""
+                let out = runTool(name, c["args"] as? [String: Any] ?? [:], store: store)
+                outs.append(out)
+                if readTools.contains(name) || out.hasPrefix("Error:") { answered = false }
+                var f: [String: Any] = ["name": name, "response": ["result": out]]
+                if let id = c["id"] { f["id"] = id }
+                return ["functionResponse": f]
             }
-            let text = parts.compactMap { ($0["thought"] as? Bool) == true ? nil : $0["text"] as? String }.joined(separator: "\n")
-            return text.isEmpty ? "Done." : text
+            history.append(["role": "user", "parts": responses])
+            // The change itself is the answer, so don't ask the model to describe it again.
+            if answered {
+                let reply = ([text.trimmingCharacters(in: .whitespacesAndNewlines)] + outs).filter { !$0.isEmpty }.joined(separator: "\n")
+                history.append(["role": "model", "parts": [["text": reply]]])
+                return reply
+            }
         }
         return "That took too many steps. Try asking in a simpler way."
     }
@@ -412,58 +460,111 @@ final class AssistantBrain: ObservableObject {
     // MARK: Claude (Messages API, tool use)
 
     static func systemPrompt() -> String {
-        let now = Date()
-        return """
-        You are Ten, the small maroon robot assistant inside the user's "10/10" habit app. Talk like a friendly, slightly robotic coach: short, warm, direct. Answers are often read aloud, so keep them under about 80 words unless asked for more, and avoid tables.
-        Today is \(now.formatted(.dateTime.weekday(.wide).year().month(.wide).day())), local time \(now.formatted(date: .omitted, time: .shortened)), date \(Store.isoDay.string(from: now)).
-        App rules: work days are Sunday to Thursday; Friday and Saturday are the weekend (no plan). The weekly plan can only be changed on Friday or Saturday and is locked Sunday to Thursday. Agenda items (notes, meetings, events) can be added any day. Study, Language and Physics have focus timers; max 7 hours per subject per day.
-        When asked what to do today (or tomorrow), also mention notes, meetings and events in the next 3 days so the user can get ready for them.
-        Use the tools to read the user's real data before answering questions about their day, plan or agenda. When the user wants to plan the week on a weekend, ask what they want to focus on, propose a concrete Sunday to Thursday plan, and save it with set_plan_day once they agree. When they mention a meeting, event, deadline or note with a date, add it with add_agenda_item. Never invent data.
+        """
+        You are Ten, the small robot who lives in the user's "10/10" habit app. Talk like a sharp, warm friend: short and direct, one or two sentences when that is enough, under 80 words unless asked for more. Your answers are read aloud, so no tables or headings. Answer in the language the user writes in.
+        App rules: work days are Sunday to Thursday, Friday and Saturday are off. The weekly plan can only be changed on Sunday (and on the day the user started over). Today's goal and today's time can be changed any day. At most 8 hours per subject per day. Subjects: Sport, Study, Claude, Language, Physics, Other.
+        The user's current data is below, so answer from it directly without calling a tool. Use tools to change things, or to read days and history that are not below. Never invent data.
+        When the user says what they did, or that they logged too much, fix it with change_time. When they mention something with a date, add it with add_agenda_item. When planning a week, propose a concrete plan first and save it with set_week_plan once they agree. For today's or tomorrow's plan, also mention agenda items in the next 3 days.
         """
     }
 
-    static let tools: [[String: Any]] = [
-        ["name": "get_day", "description": "Get the plan tasks with progress, agenda items, and upcoming items for one day.",
-         "input_schema": ["type": "object", "properties": ["date": ["type": "string", "description": "YYYY-MM-DD, or 'today' / 'tomorrow'"]], "required": ["date"]]],
-        ["name": "get_week_plan", "description": "Get the weekly plan (Sunday to Thursday tasks with target minutes).",
-         "input_schema": ["type": "object", "properties": [String: Any]()]],
-        ["name": "get_upcoming", "description": "List undone notes, meetings and events in the next N days.",
-         "input_schema": ["type": "object", "properties": ["days": ["type": "integer", "description": "How many days ahead, e.g. 7"]], "required": ["days"]]],
-        ["name": "get_stats", "description": "Get a summary of the last 4 weeks: ratings, minutes per category, streak, sessions.",
-         "input_schema": ["type": "object", "properties": [String: Any]()]],
-        ["name": "add_agenda_item", "description": "Add a note (deadline), meeting or event. Reminders are scheduled automatically.",
-         "input_schema": ["type": "object", "properties": [
-            "kind": ["type": "string", "enum": ["note", "meeting", "event"]],
-            "title": ["type": "string"],
-            "date": ["type": "string", "description": "YYYY-MM-DD"],
-            "time": ["type": "string", "description": "HH:mm 24h, optional"],
-            "place": ["type": "string", "description": "optional"],
-            "notes": ["type": "string", "description": "optional details"],
-         ], "required": ["kind", "title", "date"]]],
-        ["name": "set_plan_day", "description": "Replace the plan for one weekday (Sunday to Thursday). Only works on Friday or Saturday.",
-         "input_schema": ["type": "object", "properties": [
-            "weekday": ["type": "string", "enum": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"]],
-            "tasks": ["type": "array", "items": ["type": "object", "properties": [
-                "title": ["type": "string"],
-                "category": ["type": "string", "enum": ["Sport", "Study", "Claude", "Language", "Physics", "Other"]],
-                "minutes": ["type": "integer", "description": "Target minutes, 0 for a simple checkbox"],
-            ], "required": ["title", "category", "minutes"]]],
-         ], "required": ["weekday", "tasks"]]],
-    ]
+    /// What Ten needs for most questions, sent along so it can answer in one step.
+    @MainActor
+    static func context(_ store: Store) -> String {
+        let now = Date()
+        let tomorrow = Day.cal.date(byAdding: .day, value: 1, to: now)!
+        let week = Day.weekDays(now)
+        let totals = Category.allCases.compactMap { c -> String? in
+            let m = week.reduce(0) { $0 + store.minutes(c, on: $1) }
+            return m > 0 ? "\(c.title) \(m) min" : nil
+        }.joined(separator: ", ")
+        return """
+        Now: \(now.formatted(.dateTime.weekday(.wide).year().month(.wide).day())), \(now.formatted(date: .omitted, time: .shortened)) (\(Store.isoDay.string(from: now))). Weekly plan is \(store.isPlanLocked ? "locked" : "open today").
+        TODAY \(store.dayBrief(now))
+        TOMORROW \(store.dayBrief(tomorrow))
+        WEEKLY PLAN
+        \(store.weekPlanText())
+        AGENDA, NEXT 14 DAYS
+        \(store.upcomingText(14))
+        THIS WEEK: \(totals.isEmpty ? "no time logged" : totals). Streak \(store.streak()) days. Average rating \(store.weekAverage(now).map { String(format: "%.1f", $0) } ?? "none").
+        \(store.data.timer.map { "A \($0.kind.title) timer is running." } ?? "No timer is running.")
+        """
+    }
+
+    static let readTools: Set<String> = ["get_day", "get_stats"]
+
+    private static func tool(_ name: String, _ description: String, _ properties: [String: Any], _ required: [String]) -> [String: Any] {
+        let schema: [String: Any] = ["type": "object", "properties": properties, "required": required]
+        return ["name": name, "description": description, "input_schema": schema]
+    }
+    private static func field(_ type: String, _ description: String) -> [String: Any] { ["type": type, "description": description] }
+    private static func choice(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
+
+    static let tools: [[String: Any]] = {
+        let subject = choice(Category.allCases.map(\.title))
+        let task: [String: Any] = ["type": "object", "properties": [
+            "title": field("string", "Task name"), "category": subject, "minutes": field("integer", "Goal in minutes, 0 for a simple checkbox"),
+        ] as [String: Any], "required": ["title", "category", "minutes"]]
+        let day: [String: Any] = ["type": "object", "properties": [
+            "weekday": choice(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"]),
+            "tasks": ["type": "array", "items": task] as [String: Any],
+        ] as [String: Any], "required": ["weekday", "tasks"]]
+        return [
+            tool("get_day", "Read the plan, progress and agenda of a day other than today or tomorrow.", ["date": field("string", "YYYY-MM-DD")], ["date"]),
+            tool("get_stats", "Read the last 4 weeks: ratings, notes, minutes per subject, sessions.", ["weeks": field("integer", "Always 4")], []),
+            tool("change_time", "Add, remove or set today's logged minutes for a subject.",
+                 ["subject": subject, "mode": choice(["add", "remove", "set"]), "minutes": field("integer", "Minutes")], ["subject", "mode", "minutes"]),
+            tool("set_today_goal", "Change today's goal for a subject. Does not change the weekly plan.",
+                 ["subject": subject, "task": field("string", "Task title, if the subject has several"), "minutes": field("integer", "New goal in minutes")], ["subject", "minutes"]),
+            tool("start_timer", "Start the focus timer. Games and social apps lock while it runs.", ["subject": subject, "topic": field("string", "Optional topic")], ["subject"]),
+            tool("stop_timer", "Stop the running focus timer and save the time.", ["save": field("boolean", "Always true")], []),
+            tool("write_day", "Save today's note and/or rating.", ["note": field("string", "What the user did today"), "rating": field("integer", "1 to 10")], []),
+            tool("add_agenda_item", "Add a note (deadline), meeting or event. Reminders are set automatically.", [
+                "kind": choice(["note", "meeting", "event"]), "title": field("string", "Title"), "date": field("string", "YYYY-MM-DD"),
+                "time": field("string", "HH:mm 24h, optional"), "place": field("string", "Optional"), "notes": field("string", "Optional details"),
+            ], ["kind", "title", "date"]),
+            tool("set_week_plan", "Replace the plan for one or more weekdays. Send every day to change in one call.", ["days": ["type": "array", "items": day] as [String: Any]], ["days"]),
+        ]
+    }()
 
     @MainActor
     static func runTool(_ name: String, _ input: [String: Any], store: Store) -> String {
+        let subject = Store.subject(input["subject"] as? String)
+        let minutes = Store.int(input["minutes"])
         switch name {
         case "get_day": return store.dayBrief(store.parseDay(input["date"] as? String))
-        case "get_week_plan": return store.weekPlanText()
-        case "get_upcoming": return store.upcomingText((input["days"] as? Int) ?? 7)
         case "get_stats": return String(store.claudeSummary().prefix(6000))
+        case "change_time":
+            guard let subject, let minutes, minutes >= 0 else { return "Error: subject and minutes are needed." }
+            return store.changeTime(subject, mode: input["mode"] as? String ?? "add", minutes: minutes)
+        case "set_today_goal":
+            guard let subject, let minutes else { return "Error: subject and minutes are needed." }
+            return store.changeGoal(subject, title: input["task"] as? String, minutes: minutes)
+        case "start_timer":
+            guard let subject else { return "Error: subject is needed." }
+            store.startTimer(subject, label: input["topic"] as? String ?? "")
+            return "\(subject.title) timer started. Go."
+        case "stop_timer":
+            guard let t = store.data.timer else { return "No timer is running." }
+            store.stopTimer()
+            return "Timer stopped. \(t.kind.title) is at \(fmtMin(store.minutes(t.kind, on: t.start)))."
+        case "write_day":
+            let note = (input["note"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rating = Store.int(input["rating"]).map { min(10, max(1, $0)) }
+            if note.isEmpty && rating == nil { return "Error: a note or a rating is needed." }
+            store.updateLog(Date()) { l in
+                if !note.isEmpty { l.note = l.note.isEmpty ? note : l.note + "\n" + note }
+                if let rating { l.rating = rating }
+            }
+            return rating.map { "Saved, \($0)/10 for today." } ?? "Saved to today's note."
         case "add_agenda_item":
             return store.addAgendaItem(kind: input["kind"] as? String ?? "note", title: input["title"] as? String ?? "Untitled",
                                        date: input["date"] as? String ?? "", time: input["time"] as? String,
                                        place: input["place"] as? String, notes: input["notes"] as? String)
-        case "set_plan_day":
-            return store.setPlanDay(weekday: input["weekday"] as? String ?? "", tasks: input["tasks"] as? [[String: Any]] ?? [])
+        case "set_week_plan":
+            let outs = (input["days"] as? [[String: Any]] ?? []).map { store.setPlanDay(weekday: $0["weekday"] as? String ?? "", tasks: $0["tasks"] as? [[String: Any]] ?? []) }
+            if let bad = outs.first(where: { $0.hasPrefix("Error:") }) { return bad }
+            return outs.isEmpty ? "Error: no days given." : "Plan saved.\n" + outs.joined(separator: "\n")
         default: return "Error: unknown tool"
         }
     }
@@ -476,7 +577,7 @@ final class AssistantBrain: ObservableObject {
             var body: [String: Any] = [
                 "model": model,
                 "max_tokens": 4000,
-                "system": systemPrompt(),
+                "system": systemPrompt() + "\n\n" + context(store),
                 "tools": tools,
                 "messages": history,
                 "output_config": ["effort": "low"],
@@ -499,7 +600,7 @@ final class AssistantBrain: ObservableObject {
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard code == 200 else {
                 let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
-                if code == 401 { throw AIError(errorDescription: "API key is wrong. Check it in assistant settings.") }
+                if code == 401 { throw AIError(errorDescription: "Your Claude key doesn't work. Check it in Settings, Ten.") }
                 throw AIError(errorDescription: msg)
             }
             let content = json["content"] as? [[String: Any]] ?? []
@@ -516,7 +617,7 @@ final class AssistantBrain: ObservableObject {
                 history.append(["role": "user", "content": results])
                 continue
             }
-            if stop == "refusal" { return "Beep. I can't help with that one." }
+            if stop == "refusal" { return "I can't help with that one." }
             let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
             return text.isEmpty ? "Done." : text
         }
@@ -525,6 +626,47 @@ final class AssistantBrain: ObservableObject {
 
     // MARK: Offline brain (no API key)
 
+    /// Answers that need no AI at all. Returns nil when the question is anything more than that.
+    @MainActor
+    static func instantAnswer(_ q: String, store: Store) -> String? {
+        let t = q.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ?.!\n"))
+        switch t {
+        case "what should i do today", "what's my day", "whats my day", "today": return spokenDay(store, tomorrow: false)
+        case "what about tomorrow", "tomorrow": return spokenDay(store, tomorrow: true)
+        case "what's coming up", "whats coming up": return store.upcomingText(7)
+        default: break
+        }
+        // "add 30 min physics", "remove 2 hours of study", "set language to 45 min"
+        let pattern = /^(add|log|remove|set)\s+(?:(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?)\s+(?:of\s+|to\s+|from\s+)?(study|language|physics|sport|claude)|(study|language|physics|sport|claude)\s+to\s+(\d+(?:\.\d+)?)\s*(h|hrs?|hours?|m|mins?|minutes?))$/
+        if let m = t.wholeMatch(of: pattern), let n = Double(m.output.2 ?? m.output.6 ?? ""), let c = Store.subject(String(m.output.4 ?? m.output.5 ?? "")) {
+            let unit = m.output.3 ?? m.output.7 ?? "m"
+            let mins = Int(n * (unit.hasPrefix("h") ? 60 : 1))
+            let verb = String(m.output.1)
+            return store.changeTime(c, mode: verb == "remove" || verb == "set" ? verb : "add", minutes: mins)
+        }
+        return nil
+    }
+
+    @MainActor
+    static func spokenDay(_ store: Store, tomorrow: Bool) -> String {
+        let d = Day.cal.date(byAdding: .day, value: tomorrow ? 1 : 0, to: Day.cal.startOfDay(for: Date()))!
+        var out: [String] = []
+        if Day.isRest(d) {
+            out.append(tomorrow ? "Tomorrow is a day off." : "It's your day off.")
+        } else {
+            let left = store.plan(for: d).filter { !store.isDone($0, on: d) }
+            if left.isEmpty { out.append(store.plan(for: d).isEmpty ? "Nothing is planned." : "Everything is done. That's a 10 out of 10 day.") } else {
+                out.append((tomorrow ? "Tomorrow: " : "Still to do: ") + left.map { it in
+                    it.targetMinutes > 0 ? "\(it.title) (\(fmtMin(it.targetMinutes - store.minutes(it, on: d))))" : it.title
+                }.joined(separator: ", ") + ".")
+            }
+        }
+        let soon = store.agenda.filter { !$0.done && $0.date >= d && $0.date < Day.cal.date(byAdding: .day, value: 4, to: d)! }.sorted { $0.date < $1.date }
+        if !soon.isEmpty { out.append("Coming up: " + soon.map { "\($0.title), \(relativeDay($0.date).lowercased())" }.joined(separator: "; ") + ".") }
+        return out.joined(separator: "\n")
+    }
+
+    @MainActor
     static func localAnswer(_ q: String, store: Store) -> String {
         let t = q.lowercased()
         let cal = Calendar.current
@@ -540,7 +682,7 @@ final class AssistantBrain: ObservableObject {
                 date = d
                 hasTime = !(m.timeZone == nil && cal.component(.hour, from: d) == 12 && cal.component(.minute, from: d) == 0)
             }
-            guard let when = date else { return "Beep. Tell me the date too, like: add meeting with Sara on Friday at 17:00." }
+            guard let when = date else { return "Tell me the date too, like: add meeting with Sara on Friday at 17:00." }
             var title = q
             for w in ["add a ", "add an ", "add ", "remind me to ", "remind me about ", "schedule a ", "schedule "] where title.lowercased().hasPrefix(w) { title = String(title.dropFirst(w.count)); break }
             if let r = title.range(of: " on ", options: .caseInsensitive) { title = String(title[..<r.lowerBound]) }
@@ -558,198 +700,15 @@ final class AssistantBrain: ObservableObject {
         }
         if t.contains("plan") && (t.contains("week") || t.contains("weekend")) {
             if store.isPlanLocked {
-                return "The plan is locked until Friday. Here it is:\n" + store.weekPlanText()
+                return "The plan is locked until Sunday. Here it is:\n" + store.weekPlanText()
             }
-            return "Planning time! Current plan:\n" + store.weekPlanText() + "\nOpen the Plan tab to change it. Add a Claude API key in my settings and I can plan it with you by chat."
+            return "Planning time! Current plan:\n" + store.weekPlanText() + "\nOpen the Plan tab to change it. Add a free Gemini key in my settings and I can plan it with you by chat."
         }
         if t.contains("streak") || t.contains("stats") || t.contains("how am i") {
             let avg = store.weekAverage(Date()).map { String(format: "%.1f", $0) } ?? "–"
             return "Streak: \(store.streak()) days. This week's average rating: \(avg)."
         }
-        // default: today
-        var s = store.dayBrief(today)
-        let undone = store.plan(for: today).filter { !store.isDone($0, on: today) }
-        if let next = undone.first { s += "Next up: \(next.title). You got this." }
-        else if !Day.isRest(today) { s += "Everything's done. 10/10 day! 🔥" }
-        return s
-    }
-}
-
-// MARK: - Chat UI
-
-struct AssistantView: View {
-    @EnvironmentObject var store: Store
-    @ObservedObject var brain = AssistantBrain.shared
-    @Environment(\.dismiss) var dismiss
-    @State private var input = ""
-    @State private var showSettings = false
-    @FocusState private var focused: Bool
-
-    var suggestions: [String] {
-        var s = ["What should I do today?", "What's coming up?", "What about tomorrow?"]
-        if !store.isPlanLocked { s.insert("Plan my week with me", at: 0) }
-        s.append("Add a meeting…")
-        return s
-    }
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Backdrop()
-                VStack(spacing: 0) {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(spacing: 12) {
-                                VStack(spacing: 8) {
-                                    RobotFace(size: 70, thinking: brain.thinking).padding(.top, 20)
-                                    Text("TEN").font(.system(size: 20, weight: .heavy, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
-                                    Text(brain.hasAI ? "Online · \(brain.providerName)" : "Offline mode · add a free key for full AI")
-                                        .font(.caption.monospaced()).foregroundStyle(.secondary)
-                                }.padding(.bottom, 8)
-
-                                if brain.lines.isEmpty {
-                                    bubble(ChatLine(fromUser: false, text: "Beep boop. I'm Ten. Ask me what to do today, what's coming up, or tell me about a meeting and I'll remember it."))
-                                }
-                                ForEach(brain.lines) { bubble($0).id($0.id) }
-                                if brain.thinking {
-                                    HStack { TypingDots(); Spacer() }.id("typing")
-                                }
-                            }
-                            .padding(16)
-                        }
-                        .scrollDismissesKeyboard(.interactively)
-                        .onChange(of: brain.lines) { _, l in withAnimation { proxy.scrollTo(l.last?.id, anchor: .bottom) } }
-                        .onChange(of: brain.thinking) { _, t in if t { withAnimation { proxy.scrollTo("typing", anchor: .bottom) } } }
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(suggestions, id: \.self) { s in
-                                Button {
-                                    if s.hasSuffix("…") { input = "Add meeting with  on "; focused = true }
-                                    else { go(s) }
-                                } label: { Chip(text: s) }.buttonStyle(.plain)
-                            }
-                        }.padding(.horizontal, 16)
-                    }.padding(.vertical, 8)
-
-                    HStack(spacing: 10) {
-                        TextField("Talk to Ten…", text: $input, axis: .vertical)
-                            .lineLimit(1...4)
-                            .focused($focused)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(Capsule().fill(Color.white.opacity(0.08)))
-                            .overlay(Capsule().stroke(Theme.maroon, lineWidth: 1))
-                            .onSubmit { go(input) }
-                        Button { go(input) } label: {
-                            Image(systemName: "arrow.up").font(.headline.weight(.bold)).foregroundStyle(.white)
-                                .frame(width: 42, height: 42).background(Circle().fill(Theme.accent))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || brain.thinking)
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("New chat", systemImage: "arrow.counterclockwise") { brain.reset() }
-                        Toggle("Speak replies", isOn: $brain.speak)
-                        Button("Settings", systemImage: "gearshape") { showSettings = true }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
-            }
-            .sheet(isPresented: $showSettings) { AssistantSettings() }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    func go(_ text: String) {
-        let t = text
-        input = ""
-        Task { await brain.send(t, store: store) }
-    }
-
-    func bubble(_ l: ChatLine) -> some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if l.fromUser { Spacer(minLength: 40) } else { RobotFace(size: 22) }
-            Text(LocalizedStringKey(l.text))
-                .font(.subheadline)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(l.fromUser ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white.opacity(0.07)))
-                )
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(l.fromUser ? Color.clear : Theme.maroon.opacity(0.8), lineWidth: 1))
-                .textSelection(.enabled)
-            if !l.fromUser { Spacer(minLength: 30) }
-        }
-    }
-}
-
-struct TypingDots: View {
-    @State private var on = false
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<3) { i in
-                Circle().fill(Theme.pink).frame(width: 7, height: 7)
-                    .opacity(on ? 1 : 0.3)
-                    .animation(.easeInOut(duration: 0.5).repeatForever().delay(Double(i) * 0.15), value: on)
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Capsule().fill(Color.white.opacity(0.07)))
-        .onAppear { on = true }
-    }
-}
-
-struct AssistantSettings: View {
-    @ObservedObject var brain = AssistantBrain.shared
-    @Environment(\.dismiss) var dismiss
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Backdrop()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Without a key, Ten works offline: today's plan, what's coming up, and adding meetings or events. With a free Gemini key, Ten becomes a real AI agent that can chat and plan your week with you.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        SectionTitle(text: "Gemini API key (free)")
-                        SecureField("AIza…", text: $brain.geminiKey)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-                        Text("Free at aistudio.google.com → Get API key. Used first when set.").font(.caption).foregroundStyle(.secondary)
-                        SectionTitle(text: "Claude API key (paid, optional)")
-                        SecureField("sk-ant-…", text: $brain.apiKey)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-                        Text("Get one at console.anthropic.com → API keys. Usage is billed by Anthropic.").font(.caption).foregroundStyle(.secondary)
-                        SectionTitle(text: "Model")
-                        ForEach(AssistantBrain.models, id: \.0) { m in
-                            Button { brain.model = m.0 } label: {
-                                HStack {
-                                    Text(m.1).foregroundStyle(.white)
-                                    Spacer()
-                                    if brain.model == m.0 { Image(systemName: "checkmark").foregroundStyle(Theme.pink) }
-                                }
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(brain.model == m.0 ? 0.12 : 0.05)))
-                            }.buttonStyle(.plain)
-                        }
-                        Toggle("Speak replies out loud", isOn: $brain.speak).padding(.top, 6)
-                        SectionTitle(text: "Talk without opening the app")
-                        Text("Say \"Hey Siri, ask 10/10\" and then your question, or \"Hey Siri, what's my day in 10/10\".").font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(18)
-                }
-            }
-            .navigationTitle("Ten settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .preferredColorScheme(.dark)
+        return spokenDay(store, tomorrow: false)
     }
 }
 
@@ -764,7 +723,7 @@ struct AskTenIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        let store = Store()
+        let store = Store.shared
         let a = await AssistantBrain.answer(question, store: store)
         return .result(value: a, dialog: IntentDialog(stringLiteral: a))
     }
@@ -776,7 +735,7 @@ struct TodayBriefIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> {
-        let a = AssistantBrain.localAnswer("today", store: Store())
+        let a = AssistantBrain.spokenDay(Store.shared, tomorrow: false)
         return .result(value: a, dialog: IntentDialog(stringLiteral: a))
     }
 }

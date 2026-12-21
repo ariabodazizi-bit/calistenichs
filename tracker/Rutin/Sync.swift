@@ -66,7 +66,7 @@ final class GitHubSync: ObservableObject {
                 uploaded[path] = key
             }
             lastSync = Date()
-            status = "Synced ✓"
+            status = "Synced"
         } catch {
             status = error.localizedDescription
         }
@@ -118,12 +118,10 @@ final class GitHubSync: ObservableObject {
 struct SyncSettingsView: View {
     @EnvironmentObject var store: Store
     @ObservedObject var sync = GitHubSync.shared
-    @Environment(\.dismiss) var dismiss
 
     var body: some View {
-        NavigationStack {
             ZStack {
-                Backdrop()
+                Theme.ink.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Your data uploads to a private GitHub repo by itself, so Claude can read it with the GitHub connector.")
@@ -131,18 +129,12 @@ struct SyncSettingsView: View {
                         SectionTitle(text: "Private repo (owner/name)")
                         TextField("owner/repo", text: $sync.repo)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.raised))
                         SectionTitle(text: "GitHub token")
                         SecureField("github_pat_…", text: $sync.token)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-                        Button {
-                            Task { await sync.syncNow(store, force: true) }
-                        } label: {
-                            Label("Save & sync now", systemImage: "arrow.triangle.2.circlepath").font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Capsule().fill(Theme.accent)).foregroundStyle(.white)
-                        }.buttonStyle(.plain).disabled(!sync.isConfigured)
+                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.raised))
+                        PrimaryButton(title: "Save and sync now", icon: "arrow.triangle.2.circlepath") { Task { await sync.syncNow(store, force: true) } }.disabled(!sync.isConfigured)
                         if !sync.status.isEmpty { Text(sync.status).font(.subheadline.weight(.semibold)) }
                         if let l = sync.lastSync {
                             Text("Last sync: \(l.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
@@ -150,10 +142,7 @@ struct SyncSettingsView: View {
                     }.padding(18)
                 }
             }
-            .navigationTitle("Claude sync")
+            .navigationTitle("Auto-sync")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .preferredColorScheme(.dark)
     }
 }
