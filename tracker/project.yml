@@ -13,8 +13,8 @@ targets:
       properties:
         CFBundleDisplayName: "10/10"
         CFBundleShortVersionString: "4.0"
-        CFBundleVersion: "16"
-        UILaunchScreen: {}
+        CFBundleVersion: "17"
+        UILaunchScreen: {UIColorName: Launch}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

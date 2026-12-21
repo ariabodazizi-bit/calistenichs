@@ -43,7 +43,8 @@ struct StatsView: View {
                                 }
                             }
                         }
-                        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                        .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
+                        .chartYAxis { AxisMarks(position: .leading, values: hourTicks(week.map { store.totalMinutes(on: $0) }.max() ?? 0)) { v in
                             AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
                             AxisValueLabel { if let m = v.as(Int.self) { Text(fmtMin(m)) } }
                         } }
@@ -72,6 +73,7 @@ struct StatsView: View {
                         }
                     }
                     .chartYScale(domain: 0...10)
+                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisValueLabel() } }
                     .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) { _ in AxisGridLine().foregroundStyle(Color.white.opacity(0.06)); AxisValueLabel() } }
                     .frame(height: 150)
                 }

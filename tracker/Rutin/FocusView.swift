@@ -112,7 +112,8 @@ struct FocusView: View {
                             .annotation(position: .top, alignment: .trailing) { Text("Today's goal").font(.caption2).foregroundStyle(.secondary) }
                     }
                 }
-                .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                .chartXAxis { AxisMarks { _ in AxisValueLabel() } }
+                .chartYAxis { AxisMarks(position: .leading, values: hourTicks(max(store.goal(kind, on: now), days.map { store.minutes(kind, on: $0) }.max() ?? 0))) { v in
                     AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
                     AxisValueLabel { if let m = v.as(Int.self) { Text(fmtMin(m)) } }
                 } }
@@ -141,6 +142,12 @@ struct FocusView: View {
     }
 }
 
+/// Round time steps for a chart axis.
+func hourTicks(_ top: Int) -> [Int] {
+    let step = top <= 90 ? 30 : top <= 240 ? 60 : top <= 480 ? 120 : 240
+    return Array(stride(from: 0, through: max(step, top + step - 1), by: step))
+}
+
 /// Sixty ticks, like a watch bezel. They light up toward the day's goal.
 struct Dial: View {
     let minutes: Int
@@ -157,7 +164,7 @@ struct Dial: View {
             let lit = seconds == 0 ? 0 : max(1, Int(value * 60))
             ZStack {
                 ForEach(0..<60, id: \.self) { i in
-                    Capsule().fill(i < lit ? color : Theme.raised)
+                    Capsule().fill(i < lit ? color : Color.white.opacity(0.14))
                         .frame(width: i % 5 == 0 ? 5 : 3, height: i % 5 == 0 ? 22 : 15)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .rotationEffect(.degrees(Double(i) * 6))

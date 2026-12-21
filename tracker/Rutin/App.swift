@@ -40,6 +40,12 @@ struct RootView: View {
             if !UserDefaults.standard.bool(forKey: "demo") { Store.scheduleReminders(); Store.scheduleAgenda(store.agenda) }
             showWelcome = store.needsFreshStart
             #if targetEnvironment(simulator)
+            var info = kinfo_proc(), n = MemoryLayout<kinfo_proc>.stride, mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+            sysctl(&mib, 4, &info, &n, nil, 0)
+            let began = info.kp_proc.p_starttime
+            print("APPEARED after", Date().timeIntervalSince1970 - Double(began.tv_sec) - Double(began.tv_usec) / 1e6); fflush(stdout)
+            #endif
+            #if targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "selftest") { print(SelfTest.run()); fflush(stdout); exit(0) }
             let t = UserDefaults.standard.integer(forKey: "demoTab")
             if t < 5 { tab = t } else if t == 5 { showTen = true } else if t == 6 { fixing = TimeTarget(kind: .physics, day: Date()) }

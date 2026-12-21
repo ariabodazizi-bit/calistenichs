@@ -35,7 +35,7 @@ jobs:
           APP=com.ariabod.rutin
           xcrun simctl launch --console "$ID" $APP -demo YES -selftest YES | tee self.log
           mkdir shots
-          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process "$ID" $APP -demo YES "$@" >/dev/null; sleep 12; xcrun simctl io "$ID" screenshot shots/$n.png; }
+          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process --stdout=$PWD/$n.out "$ID" $APP -demo YES "$@" >/dev/null; for k in $(seq 40); do grep -q APPEARED $n.out 2>/dev/null && break; sleep 1; done; sleep 6; xcrun simctl io "$ID" screenshot shots/$n.png; echo "$n $(cat $n.out)"; }
           shot warm -demoTab 0
           shot today -demoTab 0; shot plan -demoTab 1; shot focus -demoTab 2; shot agenda -demoTab 3; shot stats -demoTab 4
           shot ten -demoTab 5; shot fix -demoTab 6; shot welcome -demoTab 7; shot timer -demoTab 2 -demoTimer YES
