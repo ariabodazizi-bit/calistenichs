@@ -170,7 +170,8 @@ final class AssistantBrain: ObservableObject {
     private var history: [[String: Any]] = []
     private var gHistory: [[String: Any]] = []
 
-    static let geminiModel = "gemini-flash-latest"
+    /// Free models, tried in order when one is busy or rate-limited.
+    static let geminiModels = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
     /// Gemini (free) wins when its key is set; otherwise Claude; otherwise offline.
     static var provider: String {
         if !(UserDefaults.standard.string(forKey: "ai.gemini") ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "gemini" }
@@ -293,20 +294,38 @@ final class AssistantBrain: ObservableObject {
                 "contents": history,
                 "tools": geminiTools,
             ]
-            var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(geminiModel):generateContent")!)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 60
-            req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
-            req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let payload = try JSONSerialization.data(withJSONObject: body)
+            var code = 0
+            var json: [String: Any] = [:]
+            // Try each free model; retry busy (503/500) and rate-limited (429) answers on the next one.
+            attempts: for (i, model) in geminiModels.enumerated() {
+                var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 45
+                req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
+                req.setValue("application/json", forHTTPHeaderField: "content-type")
+                req.httpBody = payload
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                } catch {
+                    code = -1
+                    if i == geminiModels.count - 1 { throw error }
+                    continue attempts
+                }
+                switch code {
+                case 200: break attempts
+                case 429, 500, 502, 503, 504, 404:
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    continue attempts
+                default: break attempts
+                }
+            }
             guard code == 200 else {
                 let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
                 if code == 400 && msg.lowercased().contains("api key") { throw AIError(errorDescription: "Gemini key is wrong. Check it in Ten's settings.") }
-                if code == 429 { throw AIError(errorDescription: "Free limit reached for now. Try again in a minute.") }
+                if code == 429 || code == 503 || code == 500 { throw AIError(errorDescription: "Gemini is busy or the free limit is reached. Try again in a minute.") }
                 throw AIError(errorDescription: msg)
             }
             guard let cand = (json["candidates"] as? [[String: Any]])?.first,
