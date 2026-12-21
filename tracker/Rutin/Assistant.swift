@@ -95,9 +95,12 @@ extension Store {
         for a in its {
             s += "- \(a.kind.title): \(a.title)\(a.hasTime ? " at " + a.date.formatted(date: .omitted, time: .shortened) : "")\(a.place.isEmpty ? "" : " @ " + a.place)\(a.notes.isEmpty ? "" : " (\(a.notes))")\n"
         }
-        let soon = agenda.filter { !$0.done && $0.date > cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: d))! && $0.date < cal.date(byAdding: .day, value: 4, to: cal.startOfDay(for: d))! }
+        let soon = agenda.filter { !$0.done && $0.date >= cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: d))! && $0.date < cal.date(byAdding: .day, value: 4, to: cal.startOfDay(for: d))! }
         if !soon.isEmpty {
-            s += "Coming up soon: " + soon.map { "\($0.kind.title) \($0.title) on \($0.date.formatted(.dateTime.weekday(.wide)))" }.joined(separator: "; ") + "\n"
+            s += "Get ready for (next 3 days): " + soon.map { a -> String in
+                let n = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: a.date)).day ?? 0
+                return "\(a.kind.title) \(a.title) \(n == 1 ? "tomorrow" : "in \(n) days")\(a.notes.isEmpty ? "" : " (\(a.notes))")"
+            }.joined(separator: "; ") + "\n"
         }
         return s
     }
@@ -171,7 +174,8 @@ final class AssistantBrain: ObservableObject {
     private var gHistory: [[String: Any]] = []
 
     /// Free models, tried in order when one is busy or rate-limited.
-    static let geminiModels = ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    static let geminiModels = ["gemini-2.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
+    static var geminiStart = 0
     /// Gemini (free) wins when its key is set; otherwise Claude; otherwise offline.
     static var provider: String {
         if !(UserDefaults.standard.string(forKey: "ai.gemini") ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "gemini" }
@@ -294,14 +298,17 @@ final class AssistantBrain: ObservableObject {
                 "contents": history,
                 "tools": geminiTools,
             ]
-            let payload = try JSONSerialization.data(withJSONObject: body)
             var code = 0
             var json: [String: Any] = [:]
             // Try each free model; retry busy (503/500) and rate-limited (429) answers on the next one.
-            attempts: for (i, model) in geminiModels.enumerated() {
+            let order = Array(geminiModels[geminiStart...] + geminiModels[..<geminiStart])
+            attempts: for (i, model) in order.enumerated() {
+                var b = body
+                if model == "gemini-2.5-flash" { b["generationConfig"] = ["thinkingConfig": ["thinkingBudget": 0]] } // no slow thinking
+                let payload = try JSONSerialization.data(withJSONObject: b)
                 var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
                 req.httpMethod = "POST"
-                req.timeoutInterval = 45
+                req.timeoutInterval = 20
                 req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
                 req.setValue("application/json", forHTTPHeaderField: "content-type")
                 req.httpBody = payload
@@ -311,13 +318,15 @@ final class AssistantBrain: ObservableObject {
                     json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
                 } catch {
                     code = -1
-                    if i == geminiModels.count - 1 { throw error }
+                    if i == order.count - 1 { throw error }
                     continue attempts
                 }
                 switch code {
-                case 200: break attempts
+                case 200:
+                    geminiStart = geminiModels.firstIndex(of: model) ?? 0
+                    break attempts
                 case 429, 500, 502, 503, 504, 404:
-                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    try? await Task.sleep(nanoseconds: 300_000_000)
                     continue attempts
                 default: break attempts
                 }
@@ -358,6 +367,7 @@ final class AssistantBrain: ObservableObject {
         You are Ten, the small maroon robot assistant inside the user's "10/10" habit app. Talk like a friendly, slightly robotic coach: short, warm, direct. Answers are often read aloud, so keep them under about 80 words unless asked for more, and avoid tables.
         Today is \(now.formatted(.dateTime.weekday(.wide).year().month(.wide).day())), local time \(now.formatted(date: .omitted, time: .shortened)), date \(Store.isoDay.string(from: now)).
         App rules: work days are Sunday to Thursday; Friday and Saturday are the weekend (no plan). The weekly plan can only be changed on Friday or Saturday and is locked Sunday to Thursday. Agenda items (notes, meetings, events) can be added any day. Study, Language and Physics have focus timers; max 7 hours per subject per day.
+        When asked what to do today (or tomorrow), also mention notes, meetings and events in the next 3 days so the user can get ready for them.
         Use the tools to read the user's real data before answering questions about their day, plan or agenda. When the user wants to plan the week on a weekend, ask what they want to focus on, propose a concrete Sunday to Thursday plan, and save it with set_plan_day once they agree. When they mention a meeting, event, deadline or note with a date, add it with add_agenda_item. Never invent data.
         """
     }
