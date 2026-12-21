@@ -165,7 +165,19 @@ final class AssistantBrain: ObservableObject {
     @Published var model: String { didSet { UserDefaults.standard.set(model, forKey: "ai.model") } }
     @Published var speak: Bool { didSet { UserDefaults.standard.set(speak, forKey: "ai.speak") } }
 
+    @Published var geminiKey: String { didSet { UserDefaults.standard.set(geminiKey, forKey: "ai.gemini") } }
+
     private var history: [[String: Any]] = []
+    private var gHistory: [[String: Any]] = []
+
+    static let geminiModel = "gemini-flash-latest"
+    /// Gemini (free) wins when its key is set; otherwise Claude; otherwise offline.
+    static var provider: String {
+        if !(UserDefaults.standard.string(forKey: "ai.gemini") ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "gemini" }
+        if !(UserDefaults.standard.string(forKey: "ai.key") ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "claude" }
+        return "offline"
+    }
+    var providerName: String { Self.provider == "gemini" ? "Gemini (free)" : Self.provider == "claude" ? "Claude" : "" }
     private let synth = AVSpeechSynthesizer()
 
     static let models: [(String, String)] = [
@@ -178,11 +190,12 @@ final class AssistantBrain: ObservableObject {
         apiKey = UserDefaults.standard.string(forKey: "ai.key") ?? ""
         model = UserDefaults.standard.string(forKey: "ai.model") ?? "claude-opus-5-5"
         speak = UserDefaults.standard.bool(forKey: "ai.speak")
+        geminiKey = UserDefaults.standard.string(forKey: "ai.gemini") ?? ""
     }
 
-    var hasAI: Bool { !apiKey.trimmingCharacters(in: .whitespaces).isEmpty }
+    var hasAI: Bool { _ = geminiKey; _ = apiKey; return Self.provider != "offline" }
 
-    func reset() { lines = []; history = [] }
+    func reset() { lines = []; history = []; gHistory = [] }
 
     func send(_ text: String, store: Store) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -190,7 +203,20 @@ final class AssistantBrain: ObservableObject {
         lines.append(ChatLine(fromUser: true, text: t))
         thinking = true
         let reply: String
-        if hasAI {
+        if Self.provider == "gemini" {
+            var h = gHistory
+            h.append(["role": "user", "parts": [["text": t]]])
+            if h.count > 40 {
+                h = Array(h.suffix(20))
+                while let f = h.first, (f["role"] as? String) != "user" || ((f["parts"] as? [[String: Any]])?.first?["text"] == nil) { h.removeFirst() }
+            }
+            do {
+                reply = try await Self.runGemini(history: &h, store: store, key: geminiKey)
+                gHistory = h
+            } catch {
+                reply = "⚠️ \(error.localizedDescription)"
+            }
+        } else if hasAI {
             var h = history
             h.append(["role": "user", "content": t])
             if h.count > 40 {
@@ -221,12 +247,88 @@ final class AssistantBrain: ObservableObject {
 
     /// One-shot answer (used by Siri).
     static func answer(_ q: String, store: Store) async -> String {
+        if provider == "gemini" {
+            var g: [[String: Any]] = [["role": "user", "parts": [["text": q]]]]
+            do { return try await runGemini(history: &g, store: store, key: UserDefaults.standard.string(forKey: "ai.gemini") ?? "") }
+            catch { return localAnswer(q, store: store) }
+        }
         let key = UserDefaults.standard.string(forKey: "ai.key") ?? ""
         let model = UserDefaults.standard.string(forKey: "ai.model") ?? "claude-opus-5-5"
         guard !key.trimmingCharacters(in: .whitespaces).isEmpty else { return localAnswer(q, store: store) }
         var h: [[String: Any]] = [["role": "user", "content": q]]
         do { return try await runClaude(history: &h, store: store, key: key, model: model) }
         catch { return localAnswer(q, store: store) }
+    }
+
+    // MARK: Gemini (free tier, function calling)
+
+    /// Converts our JSON-schema tool specs to Gemini's schema (UPPERCASE types).
+    static func geminiSchema(_ v: Any) -> Any {
+        if var d = v as? [String: Any] {
+            for (k, val) in d {
+                if k == "type", let t = val as? String { d[k] = t.uppercased() } else { d[k] = geminiSchema(val) }
+            }
+            return d
+        }
+        if let a = v as? [Any] { return a.map(geminiSchema) }
+        return v
+    }
+
+    static var geminiTools: [[String: Any]] {
+        let decls: [[String: Any]] = tools.map { t in
+            var d: [String: Any] = ["name": t["name"]!, "description": t["description"]!]
+            if let s = t["input_schema"] as? [String: Any], let p = s["properties"] as? [String: Any], !p.isEmpty {
+                d["parameters"] = geminiSchema(s)
+            }
+            return d
+        }
+        return [["functionDeclarations": decls]]
+    }
+
+    @MainActor
+    static func runGemini(history: inout [[String: Any]], store: Store, key: String) async throws -> String {
+        for _ in 0..<8 {
+            let body: [String: Any] = [
+                "systemInstruction": ["parts": [["text": systemPrompt()]]],
+                "contents": history,
+                "tools": geminiTools,
+            ]
+            var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(geminiModel):generateContent")!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 60
+            req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard code == 200 else {
+                let msg = (json["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
+                if code == 400 && msg.lowercased().contains("api key") { throw AIError(errorDescription: "Gemini key is wrong. Check it in Ten's settings.") }
+                if code == 429 { throw AIError(errorDescription: "Free limit reached for now. Try again in a minute.") }
+                throw AIError(errorDescription: msg)
+            }
+            guard let cand = (json["candidates"] as? [[String: Any]])?.first,
+                  let content = cand["content"] as? [String: Any] else {
+                return "Beep. I can't answer that one."
+            }
+            let parts = content["parts"] as? [[String: Any]] ?? []
+            history.append(["role": "model", "parts": parts]) // keep parts unchanged (thought signatures)
+            let calls = parts.compactMap { $0["functionCall"] as? [String: Any] }
+            if !calls.isEmpty {
+                let responses: [[String: Any]] = calls.map { c in
+                    let name = c["name"] as? String ?? ""
+                    let out = runTool(name, c["args"] as? [String: Any] ?? [:], store: store)
+                    return ["functionResponse": ["name": name, "response": ["result": out]]]
+                }
+                history.append(["role": "user", "parts": responses])
+                continue
+            }
+            let text = parts.compactMap { ($0["thought"] as? Bool) == true ? nil : $0["text"] as? String }.joined(separator: "\n")
+            return text.isEmpty ? "Done." : text
+        }
+        return "That took too many steps. Try asking in a simpler way."
     }
 
     // MARK: Claude (Messages API, tool use)
@@ -422,7 +524,7 @@ struct AssistantView: View {
                                 VStack(spacing: 8) {
                                     RobotFace(size: 70, thinking: brain.thinking).padding(.top, 20)
                                     Text("TEN").font(.system(size: 20, weight: .heavy, design: .monospaced)).tracking(4).foregroundStyle(Theme.accent)
-                                    Text(brain.hasAI ? "Online · Claude powered" : "Offline mode · add a key for full AI")
+                                    Text(brain.hasAI ? "Online · \(brain.providerName)" : "Offline mode · add a free key for full AI")
                                         .font(.caption.monospaced()).foregroundStyle(.secondary)
                                 }.padding(.bottom, 8)
 
@@ -534,9 +636,14 @@ struct AssistantSettings: View {
                 Backdrop()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Without a key, Ten works offline: today's plan, what's coming up, and adding meetings or events. With a Claude API key, Ten becomes a real AI agent that can chat and plan your week with you.")
+                        Text("Without a key, Ten works offline: today's plan, what's coming up, and adding meetings or events. With a free Gemini key, Ten becomes a real AI agent that can chat and plan your week with you.")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        SectionTitle(text: "Claude API key")
+                        SectionTitle(text: "Gemini API key (free)")
+                        SecureField("AIza…", text: $brain.geminiKey)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                        Text("Free at aistudio.google.com → Get API key. Used first when set.").font(.caption).foregroundStyle(.secondary)
+                        SectionTitle(text: "Claude API key (paid, optional)")
                         SecureField("sk-ant-…", text: $brain.apiKey)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
