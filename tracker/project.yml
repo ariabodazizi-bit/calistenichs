@@ -12,8 +12,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: "10/10"
-        CFBundleShortVersionString: "3.3"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "3.4"
+        CFBundleVersion: "14"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true

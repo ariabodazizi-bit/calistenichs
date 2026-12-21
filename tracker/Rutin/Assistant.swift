@@ -174,8 +174,49 @@ final class AssistantBrain: ObservableObject {
     private var gHistory: [[String: Any]] = []
 
     /// Free models, tried in order when one is busy or rate-limited.
-    static let geminiModels = ["gemini-2.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"]
-    static var geminiStart = 0
+    /// Used only if the live model list can't be fetched.
+    static let fallbackGeminiModels = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.5-flash"]
+    static var geminiPreferred: String? {
+        get { UserDefaults.standard.string(forKey: "ai.gemini.pref") }
+        set { UserDefaults.standard.set(newValue, forKey: "ai.gemini.pref") }
+    }
+
+    /// Asks Google which Flash models this key can use (cached for a day). Lite (fastest) first, newest first.
+    static func geminiModels(key: String) async -> [String] {
+        let d = UserDefaults.standard
+        if let cached = d.stringArray(forKey: "ai.gemini.models"), !cached.isEmpty,
+           let t = d.object(forKey: "ai.gemini.modelsAt") as? Date, Date().timeIntervalSince(t) < 86400 {
+            return cached
+        }
+        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")!)
+        req.timeoutInterval = 10
+        req.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "x-goog-api-key")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else { return fallbackGeminiModels }
+        let bad = ["image", "tts", "audio", "live", "embedding", "exp", "vision", "robotics", "computer", "8b"]
+        let names: [String] = models.compactMap { m in
+            guard let n = (m["name"] as? String)?.replacingOccurrences(of: "models/", with: ""),
+                  (m["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true,
+                  n.hasPrefix("gemini"), n.contains("flash"), !bad.contains(where: { n.contains($0) }) else { return nil }
+            return n
+        }
+        func version(_ n: String) -> Double {
+            let parts = n.split(separator: "-")
+            return parts.count > 1 ? (Double(parts[1]) ?? 0) : 0
+        }
+        let sorted = names.sorted { a, b in
+            let la = a.contains("lite"), lb = b.contains("lite")
+            if la != lb { return la }
+            let pa = a.contains("preview"), pb = b.contains("preview")
+            if pa != pb { return !pa }
+            return version(a) > version(b)
+        }
+        guard !sorted.isEmpty else { return fallbackGeminiModels }
+        let list = Array(sorted.prefix(6))
+        d.set(list, forKey: "ai.gemini.models"); d.set(Date(), forKey: "ai.gemini.modelsAt")
+        return list
+    }
     /// Gemini (free) wins when its key is set; otherwise Claude; otherwise offline.
     static var provider: String {
         if !(UserDefaults.standard.string(forKey: "ai.gemini") ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "gemini" }
@@ -301,7 +342,8 @@ final class AssistantBrain: ObservableObject {
             var code = 0
             var json: [String: Any] = [:]
             // Try each free model; retry busy (503/500) and rate-limited (429) answers on the next one.
-            let order = Array(geminiModels[geminiStart...] + geminiModels[..<geminiStart])
+            var order = await geminiModels(key: key)
+            if let p = geminiPreferred, let i = order.firstIndex(of: p) { order.remove(at: i); order.insert(p, at: 0) }
             attempts: for (i, model) in order.enumerated() {
                 var b = body
                 if model == "gemini-2.5-flash" { b["generationConfig"] = ["thinkingConfig": ["thinkingBudget": 0]] } // no slow thinking
@@ -323,12 +365,20 @@ final class AssistantBrain: ObservableObject {
                 }
                 switch code {
                 case 200:
-                    geminiStart = geminiModels.firstIndex(of: model) ?? 0
+                    geminiPreferred = model
                     break attempts
-                case 429, 500, 502, 503, 504, 404:
+                case 401, 403:
+                    break attempts
+                case 400:
+                    let m = ((json["error"] as? [String: Any])?["message"] as? String ?? "").lowercased()
+                    if m.contains("api key") { break attempts }
+                    if model == geminiPreferred { geminiPreferred = nil }
+                    UserDefaults.standard.removeObject(forKey: "ai.gemini.modelsAt") // refresh list next time
+                    continue attempts
+                default:
+                    if code == 404 { UserDefaults.standard.removeObject(forKey: "ai.gemini.modelsAt") }
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     continue attempts
-                default: break attempts
                 }
             }
             guard code == 200 else {
