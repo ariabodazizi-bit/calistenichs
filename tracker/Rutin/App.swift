@@ -48,7 +48,7 @@ struct RootView: View {
             #if targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "selftest") { print(SelfTest.run()); fflush(stdout); exit(0) }
             let t = UserDefaults.standard.integer(forKey: "demoTab")
-            if t < 5 { tab = t } else if t == 5 { showTen = true } else if t == 6 { fixing = TimeTarget(kind: .physics, day: Date()) }
+            if t < 5 { tab = t } else if t == 5 { showTen = true } else if t == 8 { showTen = true; Task { await AssistantBrain.shared.send("What should I do today?", store: store); await AssistantBrain.shared.send("remove 10 min of physics", store: store) } } else if t == 6 { fixing = TimeTarget(kind: .physics, day: Date()) }
             #endif
         }
         .onChange(of: store.data.agenda) { _, a in Store.scheduleAgenda(a ?? []) }

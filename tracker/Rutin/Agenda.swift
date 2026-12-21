@@ -179,7 +179,7 @@ struct AgendaView: View {
                         let n = store.agenda.filter { $0.kind == k && !$0.done && $0.date >= today }.count
                         Button { withAnimation(.snappy) { filter = filter == k ? nil : k } } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: k.icon).foregroundStyle(k.color)
+                                Image(systemName: k.icon).foregroundStyle(k.color).frame(height: 24)
                                 Text("\(n)").font(.display(28))
                                 Text(k.plural).font(.caption).foregroundStyle(.secondary)
                             }
