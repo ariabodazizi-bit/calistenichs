@@ -74,7 +74,7 @@ enum Trainer {
         - Ignore handwriting that is the student's own work, and any marked or circled answer.
         - "diagram": describe any figure so well that someone could solve the problem without seeing it: every label, value, angle, direction and connection, and for a graph every readable point. Leave it out if there is no figure. If two problems share a figure or an intro text, repeat it in both.
         - "unclear": list everything you could not read with certainty, such as "the mass could be 3 kg or 8 kg". Never guess silently.
-        - Leave out problems that are cut off. If there is no physics problem, return an empty list.
+        - If part of a problem is cut off, copy what you can see and say in "unclear" what is missing. If there is no physics problem at all, return an empty list.
         Write math as plain Unicode text, never LaTeX.
         """
         let shape = obj(["problems": arr(obj([
@@ -242,7 +242,7 @@ final class Solver: ObservableObject {
             defer { working[id] = nil; keepAwake.end() }
             do {
                 // The text or book answer may be edited meanwhile.
-                func put(_ change: (inout Problem) -> Void) {
+                @MainActor func put(_ change: (inout Problem) -> Void) {
                     store.update(id) { q in if q.text == p.text, q.diagram == p.diagram, q.book == p.book { change(&q) } }
                 }
                 func show(_ q: inout Problem, _ s: Solution) {
