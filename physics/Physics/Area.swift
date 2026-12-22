@@ -4,8 +4,8 @@ import Foundation
 enum Area: String, CaseIterable, Identifiable {
     case physics, electronics
     var id: String { rawValue }
-    var title: String { self == .physics ? "Physics" : "Electronics" }
-    var icon: String { self == .physics ? "atom" : "cpu" }
+    var title: String { self == .physics ? "Mechanics" : "Electronics" }
+    var icon: String { self == .physics ? "gearshape.2" : "cpu" }
 
     /// What the user is looking at.
     static var selected: Area { UserDefaults.standard.string(forKey: "area").flatMap(Area.init) ?? .physics }

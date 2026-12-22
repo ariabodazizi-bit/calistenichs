@@ -84,7 +84,7 @@ struct ChatView: View {
                         if lines.isEmpty {
                             VStack(spacing: 12) {
                                 TenFace(size: 110)
-                                Text(problem == nil ? "Ask me anything about \(store.area.rawValue)" : "What's unclear?").font(.display(24)).foregroundStyle(Theme.ivory)
+                                Text(problem == nil ? "Ask me anything about \(store.area.title.lowercased())" : "What's unclear?").font(.display(24)).foregroundStyle(Theme.ivory)
                                 Text(problem == nil ? "I know the problems you saved." : "I have this problem and its solution.").foregroundStyle(.secondary)
                                 ForEach(ideas, id: \.self) { i in
                                     Button { send(i) } label: {

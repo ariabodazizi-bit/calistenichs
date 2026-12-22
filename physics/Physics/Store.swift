@@ -233,7 +233,7 @@ final class Store: ObservableObject {
             for d in [next, Self.day(next, plus: 7)] {
                 guard let at = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: d), at > now else { continue }
                 let m = UNMutableNotificationContent()
-                m.title = "Weekly \(area.rawValue) quiz"; m.body = "Your quiz about this week's problems and formulas is ready."; m.sound = .default
+                m.title = "Weekly \(area.title.lowercased()) quiz"; m.body = "Your quiz about this week's problems and formulas is ready."; m.sound = .default
                 let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
                 c.add(UNNotificationRequest(identifier: "weekly-\(area.rawValue)", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
                 break
