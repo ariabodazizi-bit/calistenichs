@@ -1,0 +1,221 @@
+import Foundation
+
+/// Reading, solving and double-checking problems.
+enum Trainer {
+    struct Read: Decodable {
+        struct Item: Decodable, Identifiable, Equatable {
+            var number: String?
+            var text: String
+            var diagram: String?
+            var unclear: [String]?
+            var id: String { (number ?? "") + text }
+        }
+        var problems: [Item]
+    }
+    struct Verdict: Decodable { var same: Bool }
+    struct Explained: Decodable { var reached: Bool; var doubt: String?; var solution: Solution }
+    struct Fresh: Decodable { var text: String }
+
+    struct Result {
+        var solution: Solution
+        var check: Check
+        var other: String?
+    }
+
+    // MARK: JSON shapes
+
+    private static func obj(_ p: [String: Any], optional: [String] = []) -> [String: Any] {
+        ["type": "object", "properties": p, "required": p.keys.filter { !optional.contains($0) }.sorted()]
+    }
+    private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
+    private static func arr(_ i: [String: Any]) -> [String: Any] { ["type": "array", "items": i] }
+
+    static var solutionShape: [String: Any] {
+        obj([
+            "topic": ["type": "string", "enum": Topics.all],
+            "idea": str("The key idea in one or two simple sentences"),
+            "steps": arr(obj(["title": str("Short name of the step"), "text": str("What we do and why, simple words"), "math": str("The equation with numbers and units, plain Unicode text")], optional: ["math"])),
+            "answers": arr(obj([
+                "label": str("Which quantity or part this is, e.g. 'a' or 'time'"),
+                "text": str("The final value with its unit, e.g. '5 m/s'. Only the value, no words"),
+                "si": ["type": "number", "description": "The same value converted to SI units (angles in degrees). Leave out if the answer is not a number"],
+                "choice": str("Letter of the correct option. Leave out if not multiple choice"),
+            ], optional: ["si", "choice"])),
+            "trap": str("The mistake students usually make here, one sentence"),
+            "problem": str("Only if the problem can't be solved as written (missing or contradictory data): what is wrong. Otherwise leave out"),
+        ], optional: ["trap", "problem"])
+    }
+
+    private static var style: String {
+        let same = UserDefaults.standard.bool(forKey: "sameLanguage")
+        let g = UserDefaults.standard.string(forKey: "g") ?? "9.8"
+        return """
+        Write for a high school student, in \(same ? "the same language as the problem" : "simple English"). Never use LaTeX, Markdown or $ signs. \
+        Write math as plain Unicode text, like v² = u² + 2as or F = 5 × 10³ N.
+        If the problem doesn't give g, use g = \(g) m/s². If it does, use the given value.
+        """
+    }
+
+    static func block(_ text: String, _ diagram: String, photo: Bool) -> String {
+        """
+        PROBLEM (checked by the student):
+        \(text)
+        \(diagram.isEmpty ? "" : "\nDIAGRAM (checked by the student):\n\(diagram)")
+        \(photo ? "\nThe photo is attached to help with the diagram. It may show other problems and the student's own wrong work: ignore those. Where the photo and the text above differ, the text above is right." : "")
+        """
+    }
+
+    // MARK: Steps
+
+    static func read(_ jpeg: Data) async throws -> [Read.Item] {
+        let prompt = """
+        Copy the physics problem or problems in this photo exactly, in their original language. Do not solve anything.
+        - Copy every number, unit, sign, subscript and answer option. Put each option on its own line.
+        - Ignore handwriting that is the student's own work, and any marked or circled answer.
+        - "diagram": describe any figure so well that someone could solve the problem without seeing it: every label, value, angle, direction and connection, and for a graph every readable point. Leave it out if there is no figure. If two problems share a figure or an intro text, repeat it in both.
+        - "unclear": list everything you could not read with certainty, such as "the mass could be 3 kg or 8 kg". Never guess silently.
+        - Leave out problems that are cut off. If there is no physics problem, return an empty list.
+        Write math as plain Unicode text, never LaTeX.
+        """
+        let shape = obj(["problems": arr(obj([
+            "number": str("Problem number as printed"), "text": str("The full problem text"),
+            "diagram": str("Description of the figure"), "unclear": arr(["type": "string"]),
+        ], optional: ["number", "diagram", "unclear"]))])
+        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "medium").0
+        return r.problems.map { i in var j = i; j.text = clean(i.text); j.diagram = i.diagram.map(clean); return j }
+    }
+
+    static func solveOnce(_ text: String, _ diagram: String, photo: Data?, avoid: String? = nil) async throws -> (Solution, String) {
+        let prompt = """
+        Solve this physics problem.
+        First list what is given and what is asked. Work it out carefully, then check it: units, signs, size of the result, and a second method if there is one. Fix any mistake before you answer.
+        Give one entry in "answers" for each thing asked, in the order asked, with the unit the problem asks for. Keep full precision while calculating and round only at the end.
+        If data is missing or contradictory, say so in "problem" instead of inventing values.
+        \(style)
+
+        \(block(text, diagram, photo: photo != nil))
+        """
+        let (s, m) = try await Gemini.ask(Solution.self, task: "solve", prompt: prompt, image: photo, schema: solutionShape, thinking: "high", avoid: avoid)
+        guard !s.answers.isEmpty || !(s.problem ?? "").isEmpty else { throw AIError("Gemini found no answer. Check the problem text and try again.") }
+        return (tidy(s), m)
+    }
+
+    private static func tidy(_ s: Solution) -> Solution {
+        var t = s
+        t.topic = Topics.match(s.topic); t.idea = clean(s.idea); t.trap = s.trap.map(clean); t.problem = s.problem.map(clean)
+        t.steps = s.steps.map { Step(title: clean($0.title), text: clean($0.text), math: $0.math.map(clean)) }
+        return t
+    }
+
+    /// Asks Gemini only when the numbers alone can't settle it.
+    static func same(_ local: Bool?, _ a: String, _ b: String, text: String) async throws -> Bool {
+        if let local { return local }
+        let prompt = """
+        Are these two final answers to the same physics problem equal? Do not solve the problem.
+        Equal means the same value for every part asked, after converting units, within 1.5% for rounding. Equivalent expressions count as equal. \
+        A different sign, direction, power of ten or option letter is not equal. If a part is missing in one of them, they are not equal. If you are not sure, say false.
+
+        PROBLEM:
+        \(text)
+
+        ANSWER 1:
+        \(a)
+
+        ANSWER 2:
+        \(b)
+        """
+        return try await Gemini.ask(Verdict.self, task: "same", prompt: prompt, schema: obj(["same": ["type": "boolean"]]), thinking: "low").0.same
+    }
+
+    /// The whole check. `progress` gets a short line for the screen.
+    static func solve(text: String, diagram: String, photo: Data?, book: String, progress: @MainActor (String) -> Void = { _ in }) async throws -> Result {
+        let book = book.trimmingCharacters(in: .whitespacesAndNewlines)
+        await progress("Solving it")
+        let (first, model) = try await solveOnce(text, diagram, photo: photo)
+
+        if !book.isEmpty {
+            // Solved without seeing the book's answer, so a match really means something.
+            await progress("Comparing with your book")
+            let mine = first.answers.line
+            if !mine.isEmpty, try await same(Compare.typed(book, matches: first.answers), mine, book, text: text) {
+                return Result(solution: first, check: .book, other: nil)
+            }
+            await progress("Your book says something else. Looking for the reason")
+            let prompt = """
+            A physics textbook gives this answer: \(book)
+            An earlier attempt got: \(mine.isEmpty ? "no answer" : mine)
+            Find the correct way to reach the textbook's answer. Look for a misread quantity, a wrong assumption, another value of g or a unit change.
+            Set "reached" to true only if correct physics, using the problem's own data, really gives the textbook's answer. Never bend a step or change a number to make it fit.
+            If you can't reach it, set "reached" to false, give your best correct solution, and say in "doubt" in one or two simple sentences what doesn't fit. Textbooks can have misprints.
+            \(style)
+
+            \(block(text, diagram, photo: photo != nil))
+            """
+            let shape = obj(["reached": ["type": "boolean"], "doubt": str("What doesn't fit"), "solution": solutionShape], optional: ["doubt"])
+            let e = try await Gemini.ask(Explained.self, task: "explain", prompt: prompt, image: photo, schema: shape, thinking: "high").0
+            let s = tidy(e.solution)
+            // Don't take its word for it: compare what it ended up with.
+            if e.reached, !s.answers.isEmpty, try await same(Compare.typed(book, matches: s.answers), s.answers.line, book, text: text) {
+                return Result(solution: s, check: .bookAfter, other: mine)
+            }
+            return Result(solution: s, check: .bookFailed, other: e.doubt.map(clean))
+        }
+
+        await progress("Solving it a second time to check")
+        do {
+            let second = try await solveOnce(text, diagram, photo: photo, avoid: model).0
+            let a = first.answers.line, b = second.answers.line
+            if a.isEmpty || b.isEmpty {
+                return Result(solution: first.answers.isEmpty ? second : first, check: .disagreed, other: "No answer")
+            }
+            let ok = try await same(Compare.solutions(first.answers, second.answers), a, b, text: text)
+            return Result(solution: first, check: ok ? .agreed : .disagreed, other: ok ? nil : b)
+        } catch is CancellationError { throw CancellationError() } catch {
+            return Result(solution: first, check: .once, other: nil)
+        }
+    }
+
+    /// The same problem with new numbers. Only returned when two separate solutions agree.
+    static func fresh(from p: Problem, progress: @MainActor (String) -> Void = { _ in }) async throws -> (text: String, solution: Solution) {
+        for _ in 0..<2 {
+            await progress("Writing a similar problem")
+            let prompt = """
+            Write one new physics problem that trains the same idea as the one below: same method and difficulty, new numbers, a slightly different situation.
+            It must be complete without a figure, realistic, and have exactly one numeric answer. State g if it is needed. No answer options, no hints, no solution.
+            Write it in the same language as the original, as plain text without LaTeX.
+
+            \(block(p.text, p.diagram, photo: false))
+            """
+            let t = clean(try await Gemini.ask(Fresh.self, task: "fresh", prompt: prompt, schema: obj(["text": str("The new problem")]), thinking: "medium").0.text)
+            let r = try await solve(text: t, diagram: "", photo: nil, book: "", progress: progress)
+            if r.check == .agreed, (r.solution.problem ?? "").isEmpty { return (t, r.solution) }
+        }
+        throw AIError("Couldn't make a new problem with a sure answer. Use the original one this time.")
+    }
+}
+
+/// Keeps solving while you look at other screens.
+@MainActor
+final class Solver: ObservableObject {
+    static let shared = Solver()
+    @Published private(set) var working: [UUID: String] = [:]
+    @Published var errors: [UUID: String] = [:]
+
+    func solve(_ id: UUID, store: Store) {
+        guard working[id] == nil, let p = store.problem(id) else { return }
+        working[id] = "Solving it"; errors[id] = nil
+        let keepAwake = Awake()
+        Task {
+            defer { working[id] = nil; keepAwake.end() }
+            do {
+                let r = try await Trainer.solve(text: p.text, diagram: p.diagram, photo: store.photoData(p), book: p.book) { self.working[id] = $0 }
+                store.update(id) { q in
+                    // The text or book answer may have been edited meanwhile.
+                    guard q.text == p.text, q.diagram == p.diagram, q.book == p.book else { return }
+                    if q.solution == nil || q.topic == Topics.other { q.topic = r.solution.topic }
+                    q.solution = r.solution; q.check = r.check; q.other = r.other
+                }
+            } catch { errors[id] = error.localizedDescription }
+        }
+    }
+}

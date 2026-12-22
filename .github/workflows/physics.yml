@@ -1,0 +1,73 @@
+name: Physics Build
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['physics/**', '.github/workflows/physics.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  # Commit message with [preview]: self-test and screenshots in the simulator.
+  preview:
+    if: ${{ contains(github.event.head_commit.message, '[preview]') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: physics
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
+          brew install xcodegen && xcodegen generate
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=x86_64 \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
+          test -d simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+      - name: Self test and screenshots
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["identifier"].find("iOS-26")>0]; print(r[-1]["identifier"])')
+          ID=$(xcrun simctl create shots "iPhone 17 Pro Max" "$RT")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+          APP=com.ariabod.physics
+          xcrun simctl launch --console "$ID" $APP -selftest YES | tee self.log
+          mkdir shots
+          shot() { n=$1; shift; xcrun simctl launch --terminate-running-process --stdout=$PWD/$n.out "$ID" $APP -demo YES "$@" >/dev/null; for k in $(seq 40); do grep -q APPEARED $n.out 2>/dev/null && break; sleep 1; done; sleep 22; xcrun simctl io "$ID" screenshot shots/$n.png; }
+          shot warm -screen home; shot home -screen home; shot list -screen list; shot topics -screen topics
+          shot check -screen check; shot good -screen good; shot warn -screen warn; shot quiz -screen quiz; shot key -screen key
+          grep -q "SELFTEST OK" self.log
+      - name: Print screenshots
+        if: always()
+        run: |
+          for f in shots/*.png; do n=$(basename $f .png); [ $n = warm ] && continue
+            sips -Z 1300 -s format jpeg -s formatOptions 65 $f --out $n.jpg >/dev/null
+            base64 -i $n.jpg | tr -d '\n' | fold -w 4000 | sed "s/^/IMG $n /"; echo; done
+  build:
+    if: ${{ !contains(github.event.head_commit.message, '[preview]') }}
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        working-directory: physics
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
+          brew install xcodegen && xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          test -f build/Build/Products/Release-iphoneos/Physics.app/Physics || { grep -E "error:" build.log | head -40; exit 1; }
+      - run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Physics.app Payload/ && zip -qry Physics.ipa Payload
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: physics-${{ github.run_number }}
+          name: Physics ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          files: physics/Physics.ipa

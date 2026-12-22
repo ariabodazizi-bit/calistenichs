@@ -1,0 +1,73 @@
+import SwiftUI
+
+@main
+struct PhysicsApp: App {
+    @StateObject private var store = Store.shared
+    @StateObject private var solver = Solver.shared
+    var body: some Scene {
+        WindowGroup {
+            RootView().environmentObject(store).environmentObject(solver)
+                .tint(Theme.rose).preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("gemini.key") private var key = ""
+    @AppStorage("skippedKey") private var skipped = false
+    @State private var tab = 0
+    @State private var demo: String?
+
+    var body: some View {
+        Group {
+            if let demo { DemoScreen(name: demo) }
+            else if key.isEmpty && !skipped { KeyView(first: true) { skipped = true } }
+            else {
+                TabView(selection: $tab) {
+                    Tab("Today", systemImage: "camera.fill", value: 0) { HomeView() }
+                    Tab("Mistakes", systemImage: "tray.full.fill", value: 1) { ListView() }
+                    Tab("Weak spots", systemImage: "chart.bar.fill", value: 2) { TopicsView() }
+                }
+            }
+        }
+        .alert("Couldn't open your problems", isPresented: .constant(store.loadProblem != nil)) {
+            Button("OK") { store.loadProblem = nil }
+        } message: { Text(store.loadProblem ?? "") }
+        .onChange(of: phase) { _, p in if p == .active { store.objectWillChange.send() } } // a new day may have started
+        .onAppear {
+            #if targetEnvironment(simulator)
+            let d = UserDefaults.standard
+            if d.bool(forKey: "selftest") { Task { print(await SelfTest.run()); fflush(stdout); exit(0) }; return }
+            if d.bool(forKey: "demo") {
+                SelfTest.fillDemo(store); skipped = true
+                switch d.string(forKey: "screen") ?? "" {
+                case "list": tab = 1
+                case "topics": tab = 2
+                case "home": tab = 0
+                case let s: demo = s
+                }
+            }
+            print("APPEARED"); fflush(stdout)
+            #endif
+        }
+    }
+}
+
+/// Opens one inner screen for the CI screenshots.
+struct DemoScreen: View {
+    let name: String
+    @EnvironmentObject var store: Store
+    var body: some View {
+        #if targetEnvironment(simulator)
+        switch name {
+        case "check": NavigationStack { CheckView(photo: nil, item: SelfTest.demoRead, more: []) { _ in } }
+        case "good": NavigationStack { ProblemView(id: store.problems[0].id) }
+        case "warn": NavigationStack { ProblemView(id: store.problems[1].id) }
+        case "quiz": QuizView(ids: store.due().map(\.id), demoTyped: "4.9 m/s²")
+        default: KeyView(first: true) {}
+        }
+        #endif
+    }
+}
