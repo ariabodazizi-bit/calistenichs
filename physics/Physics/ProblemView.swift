@@ -43,8 +43,8 @@ struct ProblemView: View {
 
             if let s = p.solution, solver.working[id] == nil {
                 if !p.answer.isEmpty {
-                    Card(fill: Theme.wine) {
-                        Text(p.book.isEmpty ? "Answer" : "Answer from your book").font(.subheadline).foregroundStyle(Theme.ivory.opacity(0.75))
+                    Card(fill: p.quizzable ? Theme.wine : Theme.card) {
+                        Text(!p.quizzable ? "Possible answer" : p.book.isEmpty ? "Answer" : "Answer from your book").font(.subheadline).foregroundStyle(Theme.ivory.opacity(0.75))
                         Text(p.answer).font(.display(26)).foregroundStyle(Theme.ivory).textSelection(.enabled)
                     }
                 }

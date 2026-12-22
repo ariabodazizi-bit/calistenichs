@@ -73,9 +73,9 @@ enum SelfTest {
         r = await pipeline(["5 m/s", "7 m/s"], same: true); check(r?.check == .disagreed && r?.other == "7 m/s", "two disagree")
         r = await pipeline(["5 m/s"]); check(r?.check == .once, "second failed")
         r = await pipeline(["5 m/s"], book: "5,0 m/s"); check(r?.check == .book, "book match")
-        r = await pipeline(["5 m/s"], book: "8 m/s", explain: "{\"reached\":true,\"solution\":\(json("8 m/s"))}"); check(r?.check == .bookAfter && r?.other == "5 m/s", "book explained")
-        r = await pipeline(["5 m/s"], book: "8 m/s", explain: "{\"reached\":true,\"solution\":\(json("5 m/s"))}"); check(r?.check == .bookFailed, "false claim caught")
-        r = await pipeline(["5 m/s"], book: "8 m/s", explain: "{\"reached\":false,\"doubt\":\"Misprint\",\"solution\":\(json("5 m/s"))}"); check(r?.check == .bookFailed && r?.other == "Misprint", "book not reached")
+        r = await pipeline(["5 m/s"], book: "3 m/s", explain: "{\"reached\":true,\"solution\":\(json("3 m/s"))}"); check(r?.check == .bookAfter && r?.other == "5 m/s", "book explained")
+        r = await pipeline(["5 m/s"], book: "3 m/s", explain: "{\"reached\":true,\"solution\":\(json("5 m/s"))}"); check(r?.check == .bookFailed, "false claim caught")
+        r = await pipeline(["5 m/s"], book: "3 m/s", explain: "{\"reached\":false,\"doubt\":\"Misprint\",\"solution\":\(json("5 m/s"))}"); check(r?.check == .bookFailed && r?.other == "Misprint", "book not reached")
         _ = await pipeline([])
         var n = 0
         Gemini.mock = { task, _ in if task == "solve" { n += 1; return json(["5 m/s", "7 m/s", "3 N", "3 N"][n - 1]) }; return task == "fresh" ? "{\"text\":\"T\"}" : "{\"same\":false}" }

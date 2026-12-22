@@ -37,8 +37,8 @@ jobs:
           xcrun simctl launch --console "$ID" $APP -selftest YES | tee self.log
           mkdir shots
           shot() { n=$1; shift; xcrun simctl launch --terminate-running-process --stdout=$PWD/$n.out "$ID" $APP -demo YES "$@" >/dev/null; for k in $(seq 40); do grep -q APPEARED $n.out 2>/dev/null && break; sleep 1; done; sleep 22; xcrun simctl io "$ID" screenshot shots/$n.png; }
-          shot warm -screen home; shot home -screen home; shot list -screen list; shot topics -screen topics
-          shot check -screen check; shot good -screen good; shot warn -screen warn; shot quiz -screen quiz; shot key -screen key
+          shot warm -screen home; shot list -screen list; shot topics -screen topics
+          shot check -screen check; shot good -screen good; shot warn -screen warn; shot quiz -screen quiz; shot key -screen key; shot home -screen home
           grep -q "SELFTEST OK" self.log
       - name: Print screenshots
         if: always()

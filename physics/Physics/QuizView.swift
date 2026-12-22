@@ -1,8 +1,9 @@
 import SwiftUI
 
 struct QuizView: View {
-    let ids: [UUID]
-    var demoTyped: String?
+    /// Kept from the start: the due list gets shorter while you answer.
+    @State private var ids: [UUID]
+    private let demoTyped: String?
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var at = 0
@@ -14,6 +15,11 @@ struct QuizView: View {
     @State private var error: String?
     @State private var right = 0
     @State private var answered = 0
+
+    init(ids: [UUID], demoTyped: String? = nil) {
+        _ids = State(initialValue: ids)
+        self.demoTyped = demoTyped
+    }
 
     var body: some View {
         NavigationStack {
