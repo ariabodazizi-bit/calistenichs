@@ -113,6 +113,13 @@ enum SelfTest {
         }
         m.addSubject("Elektrostatik"); m.moveElectricity(to: e2); check(m.subjects.contains("Elektrostatik"), "moves only once")
         check(Topics.starter.count == 16 && Topics.electronics.count == 23 && !Topics.starter.contains(where: Topics.isElectric), "starter lists")
+
+        // One formula, there and back
+        let lensF = m.formulas[0]
+        m.moveFormula(lensF.id, to: e2, topic: "Sensörler")
+        check(m.formulas.isEmpty && e2.formulas.last?.topic == "Sensörler" && e2.formulas.last?.formula == lensF.formula && Store(dir: e2.dir, area: .electronics).formulas.count == 2, "formula moved to electronics")
+        m.learn([lensF]); e2.moveFormula(lensF.id, to: m, topic: "Optik")
+        check(m.formulas.map(\.topic) == ["Optik"] && e2.formulas.map(\.name) == ["Coulomb yasası"], "formula moved back, no double")
         Topics.set(s.subjects, in: .physics); Topics.set(el.subjects, in: .electronics)
 
         // Weekly quiz

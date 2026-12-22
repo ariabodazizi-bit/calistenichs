@@ -122,13 +122,29 @@ final class Store: ObservableObject {
         data.formulas?.removeAll { Topics.isElectric($0.topic) }
         data.subjects?.removeAll(where: Topics.isElectric)
         // Open questions about them leave this half's weekly quiz. The other half asks them in its own next one.
-        if var q = data.weekly?.last {
-            q.items.removeAll { $0.right == nil && (Topics.isElectric($0.topic) || $0.problem.map(ids.contains) == true) }
-            data.weekly?.removeLast()
-            if !q.items.isEmpty { data.weekly?.append(q) }
-        }
+        dropOpenQuestions { Topics.isElectric($0.topic) || $0.problem.map(ids.contains) == true }
         data.electricityMoved = true
         Topics.set(subjects, in: area); save()
+    }
+    private func dropOpenQuestions(_ gone: (WeeklyQuiz.Item) -> Bool) {
+        guard var q = data.weekly?.last else { return }
+        q.items.removeAll { $0.right == nil && gone($0) }
+        data.weekly?.removeLast()
+        if !q.items.isEmpty { data.weekly?.append(q) }
+    }
+    /// Moves one formula into a subject of the other half.
+    func moveFormula(_ id: UUID, to other: Store, topic: String) {
+        guard var f = formulas.first(where: { $0.id == id }), other !== self else { return }
+        f.topic = topic; f.pinned = topic == Topics.other ? nil : true
+        if let p = f.problem, other.problem(p) == nil { f.problem = nil }
+        if let same = other.formulas.first(where: { $0.same(as: f) }) {
+            if topic != Topics.other { other.setTopic(topic, formula: same.id) }
+        } else {
+            other.data.formulas = other.formulas + [f]
+            guard other.save() else { other.data.formulas?.removeLast(); return }
+        }
+        dropOpenQuestions { $0.formula.map { $0.same(as: f) } == true }
+        forget(id)
     }
     private func removePhoto(_ n: String) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(n)) }
     func delete(_ id: UUID) {

@@ -63,9 +63,15 @@ struct FormulasView: View {
                 Text(f.name).font(.headline).foregroundStyle(Theme.ivory)
                 Spacer()
                 Menu {
-                    Picker("Move to", selection: Binding(get: { f.topic }, set: { store.setTopic($0, formula: f.id) })) {
+                    Picker("Change subject", selection: Binding(get: { f.topic }, set: { store.setTopic($0, formula: f.id) })) {
                         ForEach(Topics.all, id: \.self) { Text(Topics.show($0)) }
                     }.pickerStyle(.menu)
+                    let other: Area = store.area == .physics ? .electronics : .physics, to = Store.of(other)
+                    Menu("Move to \(other.title)", systemImage: other.icon) {
+                        ForEach(to.subjects + [Topics.other], id: \.self) { t in
+                            Button(Topics.show(t)) { store.moveFormula(f.id, to: to, topic: t) }
+                        }
+                    }
                     Button("Delete", systemImage: "trash", role: .destructive) { store.forget(f.id) }
                 } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 44, height: 28).contentShape(Rectangle()) }
                 .accessibilityLabel("Move or delete \(f.name)")
