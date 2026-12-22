@@ -1,7 +1,13 @@
 import SwiftUI
 import UserNotifications
 
-struct AppData: Codable, Equatable { var problems: [Problem] = [] }
+struct AppData: Codable, Equatable {
+    var problems: [Problem] = []
+    /// Kept even when the problem is deleted. Optional, because older files don't have it.
+    var formulas: [Formula]?
+    /// Chats by problem id, or "main".
+    var chats: [String: [ChatLine]]?
+}
 
 struct TopicStat: Identifiable {
     var topic: String, saved: Int, quizzes: Int, wrong: Int
@@ -50,7 +56,31 @@ final class Store: ObservableObject {
     }
     func delete(_ id: UUID) {
         if let n = problem(id)?.photo { try? FileManager.default.removeItem(at: dir.appendingPathComponent(n)) }
+        data.chats?[id.uuidString] = nil
         data.problems.removeAll { $0.id == id }; save()
+    }
+
+    // MARK: Formulas and chats
+
+    var formulas: [Formula] { data.formulas ?? [] }
+    func learn(_ new: [Formula], topic: String? = nil, problem: UUID? = nil) {
+        var all = formulas
+        for f in new where !f.name.isEmpty && !all.contains(where: { $0.same(as: f) }) {
+            var g = f
+            g.id = UUID(); if let topic { g.topic = topic }; if let problem { g.problem = problem }
+            all.append(g)
+        }
+        if all != formulas { data.formulas = all; save() }
+    }
+    func forget(_ id: UUID) { data.formulas?.removeAll { $0.id == id }; save() }
+    /// Solved before the app collected formulas.
+    var withoutFormulas: [Problem] { problems.filter { $0.solution != nil && $0.solution?.formulas == nil } }
+
+    func chat(_ key: String) -> [ChatLine] { data.chats?[key] ?? [] }
+    func setChat(_ key: String, _ lines: [ChatLine]) {
+        var c = data.chats ?? [:]
+        c[key] = lines.isEmpty ? nil : Array(lines.suffix(200))
+        data.chats = c; save()
     }
 
     // MARK: Photos

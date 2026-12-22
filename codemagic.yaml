@@ -54,9 +54,9 @@ workflows:
           xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
           xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
           xcrun simctl launch --console "$ID" com.ariabod.physics -selftest YES | tee self.log
-          for s in home warn; do
+          for s in home warn chat formulas; do
             xcrun simctl launch --terminate-running-process "$ID" com.ariabod.physics -demo YES -screen $s
-            sleep 12; xcrun simctl io "$ID" screenshot $s.png
+            sleep 8; xcrun simctl io "$ID" screenshot $s.png
           done
           grep -q "SELFTEST OK" self.log
     artifacts:

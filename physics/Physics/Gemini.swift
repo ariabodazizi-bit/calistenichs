@@ -148,6 +148,61 @@ enum Gemini {
         return .failed(why)
     }
 
+    /// Chat: plain text that appears while it is written.
+    static func talk(_ lines: [ChatLine], system: String, onText: @MainActor (String) -> Void) async throws -> String {
+        if let mock { let t = try mock("chat", system + "\n" + (lines.last?.text ?? "")); await onText(t); return t }
+        guard !key.isEmpty else { throw AIError("Add your free Gemini key in Settings first.") }
+        let all = try await models()
+        var order = all.filter { !isResting($0) }
+        if order.isEmpty { order = all }
+        let contents = lines.map { ["role": $0.mine ? "user" : "model", "parts": [["text": $0.text]]] as [String: Any] }
+        var last = "Ten didn't answer. Try again in a minute."
+        for model in order {
+            for thinking in [model.contains("lite") ? "medium" : "low", nil] {
+                var body: [String: Any] = ["systemInstruction": ["parts": [["text": system]]], "contents": contents]
+                if let thinking { body["generationConfig"] = ["thinkingConfig": ["thinkingLevel": thinking]] }
+                var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!)
+                req.httpMethod = "POST"
+                req.timeoutInterval = 15 // without any new text
+                req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+                req.setValue("application/json", forHTTPHeaderField: "content-type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                do {
+                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 200 {
+                        var text = ""
+                        for try await l in bytes.lines where l.hasPrefix("data:") {
+                            guard let j = (try? JSONSerialization.jsonObject(with: Data(l.dropFirst(5).utf8))) as? [String: Any],
+                                  let c = (j["candidates"] as? [[String: Any]])?.first,
+                                  let ps = (c["content"] as? [String: Any])?["parts"] as? [[String: Any]] else { continue }
+                            text += ps.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+                            if !text.isEmpty { await onText(tidy(text)) }
+                        }
+                        if !text.isEmpty { return tidy(text) }
+                        break
+                    }
+                    var raw = ""
+                    for try await l in bytes.lines { raw += l; if raw.count > 8000 { break } }
+                    if code == 401 || raw.lowercased().contains("api key") { throw badKey }
+                    if code == 400 { continue }
+                    if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
+                    rest(model, raw.contains("PerDay") ? 1800 : 60)
+                    last = code == 429 ? "Today's free Gemini limit may be used up. Try again in a minute, or tomorrow." : "Gemini is busy. Try again in a minute."
+                } catch let e as URLError {
+                    if e.code == .cancelled { throw CancellationError() }
+                    if e.code == .notConnectedToInternet { throw AIError("You're offline.") }
+                    if e.code == .timedOut { rest(model, 60) }
+                    last = "The connection dropped. Try again."
+                }
+                break
+            }
+        }
+        throw AIError(last)
+    }
+
+    private static func tidy(_ s: String) -> String { clean(s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "```", with: "")) }
+
     static func parse<T: Decodable>(_ json: [String: Any]?) -> T? {
         guard let c = (json?["candidates"] as? [[String: Any]])?.first,
               let parts = (c["content"] as? [String: Any])?["parts"] as? [[String: Any]] else { return nil }

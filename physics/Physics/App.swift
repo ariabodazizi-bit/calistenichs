@@ -28,6 +28,8 @@ struct RootView: View {
                 TabView(selection: $tab) {
                     Tab("Today", systemImage: "camera.fill", value: 0) { HomeView() }
                     Tab("Mistakes", systemImage: "tray.full.fill", value: 1) { ListView() }
+                    Tab("Ten", systemImage: "bubble.left.fill", value: 3) { ChatView() }
+                    Tab("Formulas", systemImage: "function", value: 4) { FormulasView() }
                     Tab("Weak spots", systemImage: "chart.bar.fill", value: 2) { TopicsView() }
                 }
             }
@@ -46,6 +48,8 @@ struct RootView: View {
                 case "list": tab = 1
                 case "topics": tab = 2
                 case "home": tab = 0
+                case "chat": tab = 3
+                case "formulas": tab = 4
                 case let s: demo = s
                 }
             }

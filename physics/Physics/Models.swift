@@ -34,12 +34,48 @@ struct Step: Codable, Equatable {
     var math: String?
 }
 
+/// A formula, law or theorem in its general form.
+struct Formula: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var formula: String
+    var meaning: String
+    var topic = Topics.other
+    /// The problem it was first used in.
+    var problem: UUID?
+
+    init(name: String, formula: String, meaning: String, topic: String = Topics.other, problem: UUID? = nil) {
+        self.name = name; self.formula = formula; self.meaning = meaning; self.topic = topic; self.problem = problem
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = clean(try c.decode(String.self, forKey: .name))
+        formula = clean(try c.decodeIfPresent(String.self, forKey: .formula) ?? "")
+        meaning = clean(try c.decodeIfPresent(String.self, forKey: .meaning) ?? "")
+        topic = try c.decodeIfPresent(String.self, forKey: .topic).map(Topics.match) ?? Topics.other
+        problem = try c.decodeIfPresent(UUID.self, forKey: .problem)
+    }
+
+    static func key(_ s: String) -> String { s.lowercased().filter { !$0.isWhitespace && !"·*×()'’.-".contains($0) } }
+    func same(as f: Formula) -> Bool {
+        Self.key(name) == Self.key(f.name) || (!formula.isEmpty && Self.key(formula) == Self.key(f.formula))
+    }
+}
+
+struct ChatLine: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var mine: Bool
+    var text: String
+}
+
 struct Solution: Codable, Equatable {
     var topic: String
     var idea: String
     var steps: [Step]
     var answers: [Answer]
     var trap: String?
+    var formulas: [Formula]?
     /// Set when the problem can't really be solved as written.
     var problem: String?
 }

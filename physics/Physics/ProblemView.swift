@@ -8,6 +8,7 @@ struct ProblemView: View {
     @State private var editing = false
     @State private var deleting = false
     @State private var quiz = false
+    @State private var chat = false
 
     var body: some View {
         Group {
@@ -49,6 +50,7 @@ struct ProblemView: View {
                     }
                 }
                 SolutionView(s: s)
+                BigButton(title: "Ask Ten about this", icon: "bubble.left.fill", fill: Theme.raised) { chat = true }
                 if let t = p.timing { Text(t).font(.caption).foregroundStyle(.secondary) }
                 if p.quizzable, solver.working[id] == nil { BigButton(title: "Practice it now", fill: Theme.raised) { quiz = true } }
             }
@@ -63,6 +65,7 @@ struct ProblemView: View {
         .confirmationDialog("Delete this problem?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { dismiss(); store.delete(id) }
         }
+        .sheet(isPresented: $chat) { ChatView(problem: id) }
         .sheet(isPresented: $editing) { EditView(p: p) }
         .fullScreenCover(isPresented: $quiz) { QuizView(ids: [id]) }
     }

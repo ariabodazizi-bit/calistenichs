@@ -53,6 +53,18 @@ enum SelfTest {
         try? Data("broken".utf8).write(to: tmp.appendingPathComponent("physics.json"))
         check(Store(dir: tmp).loadProblem != nil && (try? FileManager.default.contentsOfDirectory(atPath: tmp.path))?.contains { $0.hasPrefix("physics-unreadable") } == true, "broken file kept")
 
+        // Formulas: each one once, kept after the problem is gone
+        let n2 = Formula(name: "Newton's second law", formula: "F = m·a", meaning: "")
+        s.learn([n2, Formula(name: "Newton’s Second Law", formula: "ΣF = m a", meaning: ""), Formula(name: "Force", formula: "F=ma", meaning: "")], topic: "Newton's laws", problem: p.id)
+        check(s.formulas.count == 1 && s.formulas[0].topic == "Newton's laws", "formulas once")
+        s.learn([Formula(name: "Weight", formula: "W = m·g", meaning: "")]); check(s.formulas.count == 2, "new formula added")
+        s.delete(p.id); check(s.formulas.count == 2 && s.problems.isEmpty, "formulas stay")
+        check((try? Store.decoder.decode(AppData.self, from: Data("{\"problems\":[]}".utf8)))?.formulas == nil, "old file opens")
+        Gemini.mock = { t, q in t == "chat" && q.contains("hello") ? "**Hi**" : "" }
+        let brain = ChatBrain(store: s)
+        await brain.send("hello", key: "main", problem: nil)
+        check(s.chat("main").map(\.mine) == [true, false], "chat saved")
+
         // Double check, with canned answers in place of Gemini
         func pipeline(_ solves: [String], book: String = "", explain: String? = nil, same: Bool = false) async -> Trainer.Result? {
             var left = solves
@@ -98,6 +110,12 @@ enum SelfTest {
                                             diagram: "A block on an incline. The angle at the bottom is 30°.", unclear: ["The mass could be 2.0 kg or 20 kg"])
 
     static func fillDemo(_ store: Store) {
+        for f in store.formulas { store.forget(f.id) }
+        store.learn([Formula(name: "Newton's second law", formula: "F = m·a", meaning: "The net force F (N) equals mass m (kg) times acceleration a (m/s²).", topic: "Newton's laws"),
+                     Formula(name: "Force along a slope", formula: "F = m·g·sin θ", meaning: "The part of the weight that pulls down a slope with angle θ.", topic: "Friction and inclines"),
+                     Formula(name: "Conservation of momentum", formula: "m₁v₁ + m₂v₂ = m₁v₁′ + m₂v₂′", meaning: "Without outside forces, total momentum before and after a collision is the same.", topic: "Momentum")])
+        store.setChat("main", [ChatLine(mine: true, text: "Why does the mass cancel on a slope?"),
+                               ChatLine(mine: false, text: "Because a heavier block is pulled harder, but it is also harder to speed up.\n\nm·g·sin θ = m·a, so a = g·sin θ")])
         for p in store.problems { store.delete(p.id) }
         let now = Date()
         func add(_ topic: String, _ text: String, _ a: String, _ c: Check, due: Int, wrong: Int = 0, right: Int = 0) {

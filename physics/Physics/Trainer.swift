@@ -30,6 +30,11 @@ enum Trainer {
     private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
     private static func arr(_ i: [String: Any]) -> [String: Any] { ["type": "array", "items": i] }
 
+    private static var formulaShape: [String: Any] {
+        obj(["name": str("The usual English name, e.g. 'Newton's second law'"), "formula": str("The general form with symbols only, no numbers, e.g. 'F = m·a'"),
+             "meaning": str("What it says and what each symbol means, with units, in one or two short sentences")])
+    }
+
     static var solutionShape: [String: Any] {
         obj([
             "topic": ["type": "string", "enum": Topics.all],
@@ -43,10 +48,11 @@ enum Trainer {
             ], optional: ["si", "choice"])),
             "trap": str("The mistake students usually make here, one sentence"),
             "problem": str("Only if the problem can't be solved as written (missing or contradictory data): what is wrong. Otherwise leave out"),
+            "formulas": arr(formulaShape),
         ], optional: ["trap", "problem"])
     }
 
-    private static var style: String {
+    static var style: String {
         let same = UserDefaults.standard.bool(forKey: "sameLanguage")
         let g = UserDefaults.standard.string(forKey: "g") ?? "9.8"
         return """
@@ -90,7 +96,7 @@ enum Trainer {
         Solve this physics problem.
         First list what is given and what is asked. Work it out carefully, then check it: units, signs, size of the result, and a second method if there is one. Fix any mistake before you answer.
         Give one entry in "answers" for each thing asked, in the order asked, with the unit the problem asks for. Keep full precision while calculating and round only at the end.
-        Explain in 2 to 5 short steps.
+        Explain in 2 to 5 short steps. In "formulas", list every formula, law or theorem you used, in its general form.
         If data is missing or contradictory, say so in "problem" instead of inventing values.
         \(style)
 
@@ -206,6 +212,23 @@ enum Trainer {
         } catch is CancellationError { throw CancellationError() } catch { return unsure }
     }
 
+    /// Formulas for problems that were solved before the app collected them.
+    static func formulas(for ps: [Problem]) async throws -> [Formula] {
+        struct List: Decodable { var formulas: [Formula] }
+        var shape = formulaShape
+        var props = shape["properties"] as? [String: Any] ?? [:]
+        props["topic"] = ["type": "string", "enum": Topics.all]
+        shape["properties"] = props; shape["required"] = props.keys.sorted()
+        let list = ps.map { p in "PROBLEM: \(p.text)\nSTEPS: " + (p.solution?.steps.map { "\($0.text) \($0.math ?? "")" }.joined(separator: " ") ?? "") }.joined(separator: "\n\n")
+        let prompt = """
+        List every physics formula, law or theorem used in these solved problems, each one once, in its general form without numbers.
+        \(style)
+
+        \(list)
+        """
+        return try await Gemini.ask(List.self, task: "formulas", prompt: prompt, schema: obj(["formulas": arr(shape)]), thinking: "minimal").0.formulas
+    }
+
     /// The same problem with new numbers. Only returned when two separate solutions agree.
     static func fresh(from p: Problem, progress: @MainActor (String) -> Void = { _ in }) async throws -> (text: String, solution: Solution) {
         for _ in 0..<2 {
@@ -258,6 +281,7 @@ final class Solver: ObservableObject {
                     timing = "First answer after \(seconds()) s (\(model))"
                     put { show(&$0, s); $0.check = nil; $0.other = nil; $0.timing = timing }
                 })
+                if ![.disagreed, .bookFailed].contains(r.check) { store.learn(r.solution.formulas ?? [], topic: r.solution.topic, problem: id) }
                 put { show(&$0, r.solution); $0.check = r.check; $0.other = r.other; $0.timing = timing + ", checked after \(seconds()) s" }
             } catch { errors[id] = error.localizedDescription }
         }
