@@ -14,6 +14,7 @@ struct AddView: View {
     @State private var chosen: Trainer.Read.Item?
     @State private var error: String?
     @State private var reading = true
+    @State private var began = Date()
 
     private var photo: Data? { if case .photo(let d) = source { d } else { nil } }
 
@@ -29,7 +30,8 @@ struct AddView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityLabel("Your photo")
                         }
                         if reading {
-                            HStack(spacing: 12) { ProgressView(); Text("Reading the problem").foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.top, 10)
+                            HStack(spacing: 12) { ProgressView(); Text("Reading the problem").foregroundStyle(.secondary); Text(began, style: .timer).monospacedDigit().foregroundStyle(.secondary) }.frame(maxWidth: .infinity).padding(.top, 10)
+                            BigButton(title: "Type it instead", fill: Theme.raised) { chosen = .init(text: "") }
                         } else if let error {
                             Notice(icon: "exclamationmark.triangle.fill", color: Theme.warn, title: "Couldn't read it", text: error)
                             BigButton(title: "Try again") { Task { await read() } }
@@ -57,13 +59,13 @@ struct AddView: View {
 
     private func read() async {
         guard let photo else { return }
-        reading = true; error = nil
+        reading = true; error = nil; began = Date()
         let awake = Awake()
         defer { reading = false; awake.end() }
         do {
-            items = try await Trainer.read(photo)
+            items = try await Trainer.read(UIImage(data: photo)?.forReading(max: 1600, quality: 0.7) ?? photo)
             if items.isEmpty { error = "No complete physics problem found. Take the photo closer and make sure the whole problem is in it." }
-            if items.count == 1 { chosen = items[0] }
+            if items.count == 1, chosen == nil { chosen = items[0] }
         } catch { self.error = error.localizedDescription }
     }
 }

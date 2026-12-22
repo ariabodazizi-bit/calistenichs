@@ -67,6 +67,9 @@ enum Gemini {
         let all = try await models()
         var order = all.filter { !isResting($0) }
         if order.isEmpty { order = all }
+        // Copying text needs no deep thinking: the small, quick models go first.
+        let quick = thinking == "minimal"
+        if quick { order = order.filter { $0.contains("lite") } + order.filter { !$0.contains("lite") } }
         if second, order.count > 1, !order[1].contains("lite") { order.swapAt(0, 1) }
 
         var parts: [[String: Any]] = [["text": prompt]]
@@ -76,7 +79,9 @@ enum Gemini {
         let plain = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
         config["thinkingConfig"] = ["thinkingLevel": thinking]
         let body = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
-        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : 8
+        config["thinkingConfig"] = ["thinkingLevel": "low"]
+        let bigBody = quick ? try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config]) : body // the big ones can't think that little
+        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : quick ? 5 : 8
 
         return try await withThrowingTaskGroup(of: Outcome<T>.self) { group in
             defer { group.cancelAll() }
@@ -85,7 +90,7 @@ enum Gemini {
                 guard next < order.count else { return }
                 let model = order[next]
                 next += 1; running += 1
-                group.addTask { await attempt(T.self, model, body: body, plain: plain) }
+                group.addTask { await attempt(T.self, model, body: model.contains("lite") ? body : bigBody, plain: plain, timeout: quick ? 30 : 100) }
                 group.addTask { try? await Task.sleep(for: .seconds(patience)); return .slow }
             }
             start()
@@ -105,12 +110,12 @@ enum Gemini {
         }
     }
 
-    private static func attempt<T: Decodable>(_ type: T.Type, _ model: String, body: Data, plain: Data) async -> Outcome<T> {
+    private static func attempt<T: Decodable>(_ type: T.Type, _ model: String, body: Data, plain: Data, timeout: Double) async -> Outcome<T> {
         var why = ""
         for data in [body, plain] {
             var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
             req.httpMethod = "POST"
-            req.timeoutInterval = 100
+            req.timeoutInterval = timeout
             req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = data

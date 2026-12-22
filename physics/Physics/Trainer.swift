@@ -81,7 +81,7 @@ enum Trainer {
             "number": str("Problem number as printed"), "text": str("The full problem text"),
             "diagram": str("Description of the figure"), "unclear": arr(["type": "string"]),
         ], optional: ["number", "diagram", "unclear"]))])
-        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "low").0
+        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "minimal").0
         return r.problems.map { i in var j = i; j.text = clean(i.text); j.diagram = i.diagram.map(clean); return j }
     }
 
