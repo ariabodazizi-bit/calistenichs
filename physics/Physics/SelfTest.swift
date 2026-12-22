@@ -16,6 +16,12 @@ enum SelfTest {
         #if canImport(UIKit)
         print("PHONE READER: \(await PhoneReader.text(testPage()))")
         #endif
+        let ranked = Gemini.rank(["gemini-flash-latest", "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-image", "gemini-omni-flash", "gemma-3-27b-it", "gemma-4-26b-a4b-it", "gemma-4-31b-it", "gemini-3-flash-preview", "gemini-3.1-pro-preview"])
+        check(ranked == ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemma-4-31b-it", "gemma-4-26b-a4b-it"], "ranked \(ranked)")
+        check(Gemini.order(ranked, solving: false).first == "gemini-3.5-flash-lite" && Gemini.order(ranked, solving: false).last == "gemini-3-flash-preview", "chat keeps the big models free")
+        func limit(_ id: String, _ d: String) -> [String: Any] { ["error": ["details": [["violations": [["quotaId": id, "quotaValue": "20"]]], ["retryDelay": d]]]] }
+        let perMinute = Gemini.readLimit(limit("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "22.5s")), perDay = Gemini.readLimit(limit("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "7s"))
+        check(perMinute.seconds == 22.5 && perDay.seconds > 60 && perDay.seconds <= 90000 && perDay.note.hasSuffix("20"), "limits \(perMinute) \(perDay)")
         // Reading numbers
         func num(_ s: String, _ v: Double?) { let n = Compare.number(s)?.value; check(v == nil ? n == nil : n.map { abs($0 - v!) <= abs(v!) * 1e-9 } ?? false, "number \(s) = \(String(describing: n))") }
         num("5 m/s", 5); num("1,5 N", 1.5); num("1,500 J", nil); num("0,125 J", 0.125); num("3 x 10^8 m/s", 3e8); num("3×10⁸ m/s", 3e8); num("2.5·10⁻³ C", 0.0025)

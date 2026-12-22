@@ -25,7 +25,10 @@ final class ChatBrain: ObservableObject {
         do {
             let t = try await Gemini.talk(recent, system: system(problem)) { self.writing[key] = $0 }
             store.setChat(key, store.chat(key) + [ChatLine(mine: false, text: t)])
-        } catch { errors[key] = error.localizedDescription }
+        } catch {
+            let d = (error as? AIError)?.details ?? ""
+            errors[key] = error.localizedDescription + (d.isEmpty ? "" : "\n\n" + d)
+        }
     }
 
     private func system(_ id: UUID?) -> String {

@@ -28,34 +28,91 @@ final class Upload: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 enum Gemini {
     static var key: String {
         get { UserDefaults.standard.string(forKey: "gemini.key") ?? "" }
-        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "gemini.key") }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "gemini.key"); forgetLimits() }
     }
     /// Tests put canned answers here. Gets the task name and the prompt.
     static var mock: ((String, String) throws -> String)?
 
-    static let fallback = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"]
     // Two solutions run at the same time, so shared state is locked.
     private static let lock = NSLock()
+    /// Busy or slow models, skipped for a moment.
     private static var restUntil: [String: Date] = [:]
+    /// Models whose free limit is used up, until the time Google gave. Kept when the app closes.
+    private static var limited: [String: Date] = (UserDefaults.standard.dictionary(forKey: "gemini.limited") as? [String: Date]) ?? [:]
     private static func rest(_ m: String, _ seconds: Double) { lock.withLock { restUntil[m] = Date().addingTimeInterval(seconds) } }
     private static func isResting(_ m: String) -> Bool { lock.withLock { (restUntil[m] ?? .distantPast) > Date() } }
+    private static func limit(_ m: String, _ seconds: Double) { lock.withLock { limited[m] = Date().addingTimeInterval(seconds); UserDefaults.standard.set(limited, forKey: "gemini.limited") } }
+    private static func limitEnd(_ m: String) -> Date? { lock.withLock { limited[m].flatMap { $0 > Date() ? $0 : nil } } }
+    static func forgetLimits() { lock.withLock { limited = [:]; restUntil = [:]; UserDefaults.standard.removeObject(forKey: "gemini.limited") } }
 
-    /// Free models, strongest first: solving right matters more than speed.
+    /// Free limits are per model: about 20 requests a day for the big ones, 500 for lite and far more for Gemma (late 2026).
+    enum Kind { case big, lite, gemma }
+    static func kind(_ m: String) -> Kind { m.hasPrefix("gemma") ? .gemma : m.contains("lite") ? .lite : .big }
+
+    static let fallback = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemma-4-31b-it", "gemma-4-26b-a4b-it"]
+
+    /// Free models: the big ones, then lite, then Gemma, each newest first.
     static func rank(_ names: [String]) -> [String] {
-        let bad = ["image", "tts", "audio", "live", "embedding", "exp", "vision", "robotics", "computer", "8b", "native", "2.0", "2.5", "1.5"]
+        let bad = ["image", "tts", "audio", "live", "embedding", "exp", "vision", "robotics", "computer", "8b", "native", "omni", "cyber", "2.0", "2.5", "1.5"]
         func version(_ n: String) -> Double { let p = n.split(separator: "-"); return p.count > 1 ? Double(p[1]) ?? 0 : 0 }
-        return names.filter { n in n.hasPrefix("gemini") && n.contains("flash") && !bad.contains { n.contains($0) } }
+        let good = names.filter { n in !bad.contains { n.contains($0) } && (n.hasPrefix("gemini") && n.contains("flash") || n.hasPrefix("gemma") && version(n) >= 4 && n.hasSuffix("-it")) }
             .sorted { a, b in
-                if a.contains("lite") != b.contains("lite") { return b.contains("lite") }
                 if a.contains("preview") != b.contains("preview") { return b.contains("preview") }
-                return version(a) > version(b)
+                return version(a) != version(b) ? version(a) > version(b) : a.contains("31b") && !b.contains("31b")
             }
+        return [(Kind.big, 4), (.lite, 3), (.gemma, 2)].flatMap { k, n -> [String] in
+            let all = good.filter { kind($0) == k }
+            let named = all.filter { version($0) > 0 } // "-latest" is another name for one of these and shares its limit
+            return Array((named.isEmpty ? all : named).prefix(n))
+        }
+    }
+
+    /// The scarce big models are for solving only. Everything else uses the ones with room.
+    static func order(_ all: [String], solving: Bool) -> [String] {
+        func of(_ k: Kind) -> [String] { all.filter { kind($0) == k } }
+        return solving ? of(.big) + of(.lite) + of(.gemma) : of(.lite) + of(.gemma) + of(.big)
+    }
+    private static func usable(solving: Bool) async throws -> [String] {
+        let all = order(try await models(), solving: solving), open = all.filter { limitEnd($0) == nil }
+        if open.isEmpty { throw limitError(all) }
+        let awake = open.filter { !isResting($0) }
+        return awake.isEmpty ? open : awake
+    }
+    private static func level(_ thinking: String, _ m: String) -> String {
+        switch kind(m) {
+        case .big: thinking == "minimal" ? "low" : thinking
+        case .lite: thinking
+        case .gemma: ["minimal", "low"].contains(thinking) ? "minimal" : "high" // it knows only these two
+        }
+    }
+
+    /// Says when it works again, from what Google sent.
+    static func limitError(_ ms: [String], details: String = "") -> AIError {
+        let ends = ms.compactMap(limitEnd)
+        guard ends.count == ms.count, let first = ends.min() else { return AIError("Gemini is busy. Try again in a minute.", details: details) }
+        let s = first.timeIntervalSinceNow
+        let lines = details.isEmpty ? ms.map { m in "\(m): limit used up, back at \((limitEnd(m) ?? first).formatted(date: .omitted, time: .shortened))" }.joined(separator: "\n") : details
+        if s < 600 { return AIError("Too many questions in a short time. Try again in \(max(1, Int(s.rounded(.up)))) seconds.", details: lines) }
+        return AIError("Today's free Gemini requests are used up. They come back at \(first.formatted(date: .omitted, time: .shortened)).", details: lines)
+    }
+    /// Reads Google's limit error: per minute or per day, how many, and how long to wait.
+    static func readLimit(_ json: [String: Any]?) -> (seconds: Double, note: String) {
+        let e = json?["error"] as? [String: Any], ds = e?["details"] as? [[String: Any]] ?? []
+        let vs = ds.compactMap { $0["violations"] as? [[String: Any]] }.flatMap { $0 }
+        let ids = vs.compactMap { $0["quotaId"] as? String }
+        let day = ids.contains { $0.contains("PerDay") }
+        let wait = ds.compactMap { ($0["retryDelay"] as? String).flatMap { Double($0.replacingOccurrences(of: "s", with: "")) } }.max()
+        var pacific = Calendar(identifier: .gregorian); pacific.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+        let midnight = pacific.startOfDay(for: Date().addingTimeInterval(86400)).timeIntervalSinceNow // daily limits start again then
+        let seconds = day ? max(60, (wait ?? 0) > 600 ? wait! : midnight) : min(max(wait ?? 60, 5), 600)
+        let what = vs.compactMap { v in (v["quotaId"] as? String).map { "\($0) \(v["quotaValue"] as? String ?? "")" } }.joined(separator: ", ")
+        return (seconds, "429 " + (what.isEmpty ? String((e?["message"] as? String ?? "").prefix(200)) : what))
     }
 
     static func models(refresh: Bool = false, using other: String? = nil) async throws -> [String] {
         let d = UserDefaults.standard
-        if !refresh, let c = d.stringArray(forKey: "gemini.models"), !c.isEmpty,
-           Date().timeIntervalSince(d.object(forKey: "gemini.modelsAt") as? Date ?? .distantPast) < 86400 { return c }
+        if !refresh, let c = d.stringArray(forKey: "gemini.models3"), !c.isEmpty,
+           Date().timeIntervalSince(d.object(forKey: "gemini.models3At") as? Date ?? .distantPast) < 86400 { return c }
         var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")!)
         req.timeoutInterval = 12
         req.setValue(other?.trimmingCharacters(in: .whitespacesAndNewlines) ?? key, forHTTPHeaderField: "x-goog-api-key")
@@ -67,9 +124,9 @@ enum Gemini {
             guard (m["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true else { return nil }
             return (m["name"] as? String)?.replacingOccurrences(of: "models/", with: "")
         }
-        let list = Array(rank(names).prefix(7))
+        let list = rank(names)
         guard !list.isEmpty else { return fallback }
-        d.set(list, forKey: "gemini.models"); d.set(Date(), forKey: "gemini.modelsAt")
+        d.set(list, forKey: "gemini.models3"); d.set(Date(), forKey: "gemini.models3At")
         return list
     }
 
@@ -91,29 +148,25 @@ enum Gemini {
                                   thinking: String, second: Bool = false) async throws -> (T, String) {
         if let mock { return (try JSONDecoder().decode(T.self, from: Data(lock.withLock { try mock(task, prompt) }.utf8)), "mock") }
         guard !key.isEmpty else { throw AIError("Add your free Gemini key in Settings first.") }
-        let all = try await models()
-        var order = all.filter { !isResting($0) }
-        if order.isEmpty { order = all }
+        // `second` is the independent check, so it uses another family of models than the first solution.
+        let solving = !second && ["solve", "explain", "weeklysolve"].contains(task)
+        let order = try await usable(solving: solving)
         if image != nil { Upload.clear() }
-        // Copying text needs no deep thinking: the small, quick models go first.
         let quick = thinking == "minimal"
-        if quick { order = order.filter { $0.contains("lite") } + order.filter { !$0.contains("lite") } }
-        if second, order.count > 1, !order[1].contains("lite") { order.swapAt(0, 1) }
 
         let picture = image.map { ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]] as [String: Any] }
         func ask(_ text: String) -> [[String: Any]] { [["role": "user", "parts": (picture.map { [$0] } ?? []) + [["text": text]]]] }
-        var config: [String: Any] = ["responseMimeType": "application/json", "responseJsonSchema": schema]
+        let form: [String: Any] = ["responseMimeType": "application/json", "responseJsonSchema": schema]
         let contents = ask(prompt)
-        let plain = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
-        config["thinkingConfig"] = ["thinkingLevel": thinking]
-        let body = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
-        config["thinkingConfig"] = ["thinkingLevel": "low"]
-        let bigBody = quick ? try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config]) : body // the big ones can't think that little
+        let plain = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": form])
+        let bodies = try ["minimal", "low", "medium", "high"].reduce(into: [String: Data]()) { d, l in
+            d[l] = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": form.merging(["thinkingConfig": ["thinkingLevel": l]]) { $1 }])
+        }
         let other = try reworded.map { try JSONSerialization.data(withJSONObject: ["contents": ask($0), "generationConfig": ["responseMimeType": "application/json", "responseJsonSchema": schema]]) }
         // Last resort when it refuses the form itself: describe the shape in words.
         let shape = String(decoding: try JSONSerialization.data(withJSONObject: schema, options: .sortedKeys), as: UTF8.self)
         let bare = try JSONSerialization.data(withJSONObject: ["contents": ask(prompt + "\n\nAnswer only with JSON that fits this JSON schema:\n" + shape)])
-        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : 8
+        let patience: Double = thinking == "high" ? 40 : thinking == "medium" ? 25 : 10
 
         return try await withThrowingTaskGroup(of: Outcome<T>.self) { group in
             defer { group.cancelAll() }
@@ -123,7 +176,7 @@ enum Gemini {
                 guard next < order.count else { return }
                 let model = order[next]
                 next += 1; running += 1
-                group.addTask { await attempt(T.self, model, bodies: [model.contains("lite") ? body : bigBody, plain, bare], reworded: other, photo: image != nil, timeout: image != nil ? (quick ? 25 : 60) : 100) }
+                group.addTask { await attempt(T.self, model, bodies: [bodies[level(thinking, model)] ?? plain, plain, bare], reworded: other, photo: image != nil, timeout: image != nil ? (quick ? 25 : 60) : 100) }
                 group.addTask { try? await Task.sleep(for: .seconds(patience)); return .slow }
             }
             start()
@@ -134,13 +187,16 @@ enum Gemini {
                 switch o {
                 case .value(let v, let m): return (v, m)
                 case .fatal(let e): throw e
-                case .slow: if running < (image == nil ? 3 : 2) { start() } // two photos at once are enough for a slow connection
+                case .slow: if running < 2 { start() } // every extra request counts against the free limit
                 case .over:
                     let sent = Upload.report()
                     throw AIError("Gemini took too long. Your connection may be slow.", details: (notes + (sent.isEmpty ? [] : [sent])).joined(separator: "\n"))
                 case .failed(let why, let note):
                     last = why; running -= 1; notes.append(note)
-                    if next < order.count { start() } else if running == 0 { throw AIError(last, details: notes.joined(separator: "\n")) }
+                    if next < order.count { start() } else if running == 0 {
+                        let d = notes.joined(separator: "\n")
+                        throw order.allSatisfy { limitEnd($0) != nil } ? limitError(order, details: d) : AIError(last, details: d)
+                    }
                 }
             }
             throw AIError(last, details: notes.joined(separator: "\n"))
@@ -187,10 +243,11 @@ enum Gemini {
             let msg = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
             if code == 401 || msg.lowercased().contains("api key") { return .fatal(badKey) }
             if code == 400 { why = "Gemini refused the request."; log.append("400 \(msg.prefix(160))"); continue } // maybe no such thinking level
-            if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
+            if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models3") }
             if code == 429 {
-                rest(model, String(decoding: raw, as: UTF8.self).contains("PerDay") ? 1800 : 60)
-                return .failed("Today's free Gemini limit may be used up. Try again in a minute, or tomorrow.", note("429 \(msg.prefix(160))"))
+                let l = readLimit(json)
+                limit(model, l.seconds)
+                return .failed("Gemini is busy. Try again in a minute.", note(l.note))
             }
             if code >= 500 { rest(model, 60); return .failed("Gemini is busy. Try again in a minute.", note("\(code)")) }
             return .failed("Gemini couldn't answer.", note("\(code) \(msg.prefix(160))"))
@@ -202,18 +259,16 @@ enum Gemini {
     static func talk(_ lines: [ChatLine], system: String, onText: @MainActor (String) -> Void) async throws -> String {
         if let mock { let t = try mock("chat", system + "\n" + (lines.last?.text ?? "")); await onText(t); return t }
         guard !key.isEmpty else { throw AIError("Add your free Gemini key in Settings first.") }
-        let all = try await models()
-        var order = all.filter { !isResting($0) }
-        if order.isEmpty { order = all }
+        let order = try await usable(solving: false)
         let contents = lines.map { ["role": $0.mine ? "user" : "model", "parts": [["text": $0.text]]] as [String: Any] }
-        var last = "Ten didn't answer. Try again in a minute."
+        var last = "Ten didn't answer. Try again in a minute.", notes: [String] = []
         for model in order {
-            for thinking in [model.contains("lite") ? "medium" : "low", nil] {
+            for thinking in [kind(model) == .lite ? "medium" : kind(model) == .gemma ? "minimal" : "low", nil] {
                 var body: [String: Any] = ["systemInstruction": ["parts": [["text": system]]], "contents": contents]
                 if let thinking { body["generationConfig"] = ["thinkingConfig": ["thinkingLevel": thinking]] }
                 var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse")!)
                 req.httpMethod = "POST"
-                req.timeoutInterval = 15 // without any new text
+                req.timeoutInterval = 20 // without any new text
                 req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
                 req.setValue("application/json", forHTTPHeaderField: "content-type")
                 req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -230,33 +285,39 @@ enum Gemini {
                             if !text.isEmpty { await onText(tidy(text)) }
                         }
                         if !text.isEmpty { return tidy(text) }
+                        notes.append("\(model): empty answer")
                         break
                     }
                     var raw = ""
                     for try await l in bytes.lines { raw += l; if raw.count > 8000 { break } }
                     if code == 401 || raw.lowercased().contains("api key") { throw badKey }
-                    if code == 400 { continue }
-                    if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
-                    rest(model, raw.contains("PerDay") ? 1800 : 60)
-                    last = code == 429 ? "Today's free Gemini limit may be used up. Try again in a minute, or tomorrow." : "Gemini is busy. Try again in a minute."
+                    if code == 400 { notes.append("\(model): 400 \(raw.prefix(160))"); continue }
+                    if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models3") }
+                    if code == 429 {
+                        let l = readLimit((try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any])
+                        limit(model, l.seconds); notes.append("\(model): \(l.note)")
+                    } else { rest(model, 60); notes.append("\(model): \(code)") }
+                    last = "Gemini is busy. Try again in a minute."
                 } catch let e as URLError {
                     if e.code == .cancelled { throw CancellationError() }
                     if e.code == .notConnectedToInternet { throw AIError("You're offline.") }
                     if e.code == .timedOut { rest(model, 60) }
-                    last = "The connection dropped. Try again."
+                    last = "The connection dropped. Try again."; notes.append("\(model): connection error \(e.code.rawValue)")
                 }
                 break
             }
         }
-        throw AIError(last)
+        let d = notes.joined(separator: "\n")
+        throw order.allSatisfy { limitEnd($0) != nil } ? limitError(order, details: d) : AIError(last, details: d)
     }
 
-    private static func tidy(_ s: String) -> String { clean(s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "```", with: "")) }
+    private static func tidy(_ s: String) -> String { clean((s.range(of: "<channel|>", options: .backwards).map { String(s[$0.upperBound...]) } ?? s).replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "```", with: "")) }
 
     static func parse<T: Decodable>(_ json: [String: Any]?) -> T? {
         guard let c = (json?["candidates"] as? [[String: Any]])?.first,
               let parts = (c["content"] as? [String: Any])?["parts"] as? [[String: Any]] else { return nil }
         var s = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+        if let t = s.range(of: "<channel|>", options: .backwards) { s = String(s[t.upperBound...]) } // Gemma's own notes
         if let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b { s = String(s[a...b]) }
         return try? JSONDecoder().decode(T.self, from: Data(s.utf8))
     }
