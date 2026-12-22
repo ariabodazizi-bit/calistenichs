@@ -47,13 +47,12 @@ struct Solution: Codable, Equatable {
 /// How much the shown answer can be trusted.
 enum Check: String, Codable {
     case agreed       // two separate solutions match
+    case majority     // two of three match
     case disagreed    // they don't
     case once         // the second one couldn't run
     case book         // matches the book without having seen it
     case bookAfter    // got there only after seeing the book's answer
     case bookFailed   // can't get to the book's answer
-
-    var trusted: Bool { self == .agreed || self == .book }
 }
 
 struct Attempt: Codable, Equatable {
@@ -74,6 +73,8 @@ struct Problem: Codable, Identifiable, Equatable {
     var check: Check?
     /// The other answer, when two solutions or the book disagree.
     var other: String?
+    /// How long it took and which model, shown small under the solution.
+    var timing: String?
     var stage = 0
     var due: Date
     var mastered = false

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// Reading, solving and double-checking problems.
 enum Trainer {
@@ -81,21 +81,22 @@ enum Trainer {
             "number": str("Problem number as printed"), "text": str("The full problem text"),
             "diagram": str("Description of the figure"), "unclear": arr(["type": "string"]),
         ], optional: ["number", "diagram", "unclear"]))])
-        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "medium").0
+        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "low").0
         return r.problems.map { i in var j = i; j.text = clean(i.text); j.diagram = i.diagram.map(clean); return j }
     }
 
-    static func solveOnce(_ text: String, _ diagram: String, photo: Data?, avoid: String? = nil) async throws -> (Solution, String) {
+    static func solveOnce(_ text: String, _ diagram: String, photo: Data?, thinking: String = "medium", second: Bool = false) async throws -> (Solution, String) {
         let prompt = """
         Solve this physics problem.
         First list what is given and what is asked. Work it out carefully, then check it: units, signs, size of the result, and a second method if there is one. Fix any mistake before you answer.
         Give one entry in "answers" for each thing asked, in the order asked, with the unit the problem asks for. Keep full precision while calculating and round only at the end.
+        Explain in 2 to 5 short steps.
         If data is missing or contradictory, say so in "problem" instead of inventing values.
         \(style)
 
         \(block(text, diagram, photo: photo != nil))
         """
-        let (s, m) = try await Gemini.ask(Solution.self, task: "solve", prompt: prompt, image: photo, schema: solutionShape, thinking: "high", avoid: avoid)
+        let (s, m) = try await Gemini.ask(Solution.self, task: "solve", prompt: prompt, image: photo, schema: solutionShape, thinking: thinking, second: second)
         guard !s.answers.isEmpty || !(s.problem ?? "").isEmpty else { throw AIError("Gemini found no answer. Check the problem text and try again.") }
         return (tidy(s), m)
     }
@@ -127,13 +128,15 @@ enum Trainer {
         return try await Gemini.ask(Verdict.self, task: "same", prompt: prompt, schema: obj(["same": ["type": "boolean"]]), thinking: "low").0.same
     }
 
-    /// The whole check. `progress` gets a short line for the screen.
-    static func solve(text: String, diagram: String, photo: Data?, book: String, progress: @MainActor (String) -> Void = { _ in }) async throws -> Result {
+    /// The whole check. `progress` gets a short line for the screen, `early` the first solution before it is checked.
+    static func solve(text: String, diagram: String, photo: Data?, book: String, tieBreak: Bool = true,
+                      progress: @MainActor (String) -> Void = { _ in }, early: @MainActor (Solution, String) -> Void = { _, _ in }) async throws -> Result {
         let book = book.trimmingCharacters(in: .whitespacesAndNewlines)
         await progress("Solving it")
-        let (first, model) = try await solveOnce(text, diagram, photo: photo)
 
         if !book.isEmpty {
+            let (first, model) = try await solveOnce(text, diagram, photo: photo)
+            await early(first, model)
             // Solved without seeing the book's answer, so a match really means something.
             await progress("Comparing with your book")
             let mine = first.answers.line
@@ -161,18 +164,46 @@ enum Trainer {
             return Result(solution: s, check: .bookFailed, other: e.doubt.map(clean))
         }
 
-        await progress("Solving it a second time to check")
-        do {
-            let second = try await solveOnce(text, diagram, photo: photo, avoid: model).0
-            let a = first.answers.line, b = second.answers.line
-            if a.isEmpty || b.isEmpty {
-                return Result(solution: first.answers.isEmpty ? second : first, check: .disagreed, other: "No answer")
+        // Two separate solutions at the same time. The faster one is shown while the other one checks it.
+        var done: [Solution] = []
+        var failure: Error?
+        try await withThrowingTaskGroup(of: Swift.Result<(Solution, String), Error>.self) { group in
+            for second in [false, true] {
+                group.addTask {
+                    do { return .success(try await solveOnce(text, diagram, photo: photo, second: second)) } catch { return .failure(error) }
+                }
             }
-            let ok = try await same(Compare.solutions(first.answers, second.answers), a, b, text: text)
-            return Result(solution: first, check: ok ? .agreed : .disagreed, other: ok ? nil : b)
-        } catch is CancellationError { throw CancellationError() } catch {
-            return Result(solution: first, check: .once, other: nil)
+            for try await r in group {
+                switch r {
+                case .success(let (s, m)):
+                    done.append(s)
+                    if done.count == 1 { await early(s, m); await progress("Checking it with a second solution") }
+                case .failure(let e): failure = e
+                }
+            }
         }
+        try Task.checkCancellation()
+        guard let first = done.first else { throw failure ?? AIError("Gemini didn't answer. Try again in a minute.") }
+        guard done.count == 2 else { return Result(solution: first, check: .once, other: nil) }
+        let second = done[1]
+        let a = first.answers.line, b = second.answers.line
+        if a.isEmpty || b.isEmpty { return Result(solution: a.isEmpty ? second : first, check: .disagreed, other: "No answer") }
+        do {
+            if try await same(Compare.solutions(first.answers, second.answers), a, b, text: text) { return Result(solution: first, check: .agreed, other: nil) }
+        } catch is CancellationError { throw CancellationError() } catch { return Result(solution: first, check: .once, other: nil) }
+
+        // They differ: a third, slower and more careful solution decides.
+        let unsure = Result(solution: first, check: .disagreed, other: b)
+        guard tieBreak else { return unsure }
+        await progress("The answers differ. Solving once more, carefully")
+        do {
+            let third = try await solveOnce(text, diagram, photo: photo, thinking: "high").0
+            let c = third.answers.line
+            if c.isEmpty { return unsure }
+            if try await same(Compare.solutions(third.answers, first.answers), c, a, text: text) { return Result(solution: third, check: .majority, other: b) }
+            if try await same(Compare.solutions(third.answers, second.answers), c, b, text: text) { return Result(solution: third, check: .majority, other: a) }
+            return unsure
+        } catch is CancellationError { throw CancellationError() } catch { return unsure }
     }
 
     /// The same problem with new numbers. Only returned when two separate solutions agree.
@@ -187,7 +218,7 @@ enum Trainer {
             \(block(p.text, p.diagram, photo: false))
             """
             let t = clean(try await Gemini.ask(Fresh.self, task: "fresh", prompt: prompt, schema: obj(["text": str("The new problem")]), thinking: "medium").0.text)
-            let r = try await solve(text: t, diagram: "", photo: nil, book: "", progress: progress)
+            let r = try await solve(text: t, diagram: "", photo: nil, book: "", tieBreak: false, progress: progress)
             if r.check == .agreed, (r.solution.problem ?? "").isEmpty { return (t, r.solution) }
         }
         throw AIError("Couldn't make a new problem with a sure answer. Use the original one this time.")
@@ -205,16 +236,29 @@ final class Solver: ObservableObject {
         guard working[id] == nil, let p = store.problem(id) else { return }
         working[id] = "Solving it"; errors[id] = nil
         let keepAwake = Awake()
+        let began = Date()
+        func seconds() -> Int { Int(Date().timeIntervalSince(began).rounded()) }
         Task {
             defer { working[id] = nil; keepAwake.end() }
             do {
-                let r = try await Trainer.solve(text: p.text, diagram: p.diagram, photo: store.photoData(p), book: p.book) { self.working[id] = $0 }
-                store.update(id) { q in
-                    // The text or book answer may have been edited meanwhile.
-                    guard q.text == p.text, q.diagram == p.diagram, q.book == p.book else { return }
-                    if q.solution == nil || q.topic == Topics.other { q.topic = r.solution.topic }
-                    q.solution = r.solution; q.check = r.check; q.other = r.other
+                // The text or book answer may be edited meanwhile.
+                func put(_ change: (inout Problem) -> Void) {
+                    store.update(id) { q in if q.text == p.text, q.diagram == p.diagram, q.book == p.book { change(&q) } }
                 }
+                func show(_ q: inout Problem, _ s: Solution) {
+                    if q.solution == nil || q.topic == Topics.other { q.topic = s.topic }
+                    q.solution = s
+                }
+                var timing = ""
+                // The text was read from the full photo already. A smaller one is enough for the figure and sends faster.
+                let small = store.photoData(p).flatMap(UIImage.init(data:))?.forReading(max: 1400, quality: 0.7)
+                let r = try await Trainer.solve(text: p.text, diagram: p.diagram, photo: small, book: p.book,
+                                                progress: { self.working[id] = $0 },
+                                                early: { s, model in
+                    timing = "First answer after \(seconds()) s (\(model))"
+                    put { show(&$0, s); $0.check = nil; $0.other = nil; $0.timing = timing }
+                })
+                put { show(&$0, r.solution); $0.check = r.check; $0.other = r.other; $0.timing = timing + ", checked after \(seconds()) s" }
             } catch { errors[id] = error.localizedDescription }
         }
     }

@@ -15,7 +15,11 @@ enum Gemini {
     static var mock: ((String, String) throws -> String)?
 
     static let fallback = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"]
+    // Two solutions run at the same time, so shared state is locked.
+    private static let lock = NSLock()
     private static var restUntil: [String: Date] = [:]
+    private static func rest(_ m: String, _ seconds: Double) { lock.withLock { restUntil[m] = Date().addingTimeInterval(seconds) } }
+    private static func isResting(_ m: String) -> Bool { lock.withLock { (restUntil[m] ?? .distantPast) > Date() } }
 
     /// Free models, strongest first: solving right matters more than speed.
     static func rank(_ names: [String]) -> [String] {
@@ -52,62 +56,91 @@ enum Gemini {
 
     static let badKey = AIError("Your Gemini key doesn't work. Check it in Settings.")
 
-    /// `avoid` puts that model last, so a second solution comes from a different one if possible.
+    private enum Outcome<T> { case value(T, String), failed(String), fatal(Error), slow }
+
+    /// Asks the strongest free model. When it is busy the next one takes over, and when it is slow the next one starts
+    /// next to it and the first good answer wins. `second` starts with another model, to get an independent solution.
     static func ask<T: Decodable>(_ type: T.Type, task: String, prompt: String, image: Data? = nil, schema: [String: Any],
-                                  thinking: String, avoid: String? = nil) async throws -> (T, String) {
-        if let mock { return (try JSONDecoder().decode(T.self, from: Data(mock(task, prompt).utf8)), "mock") }
+                                  thinking: String, second: Bool = false) async throws -> (T, String) {
+        if let mock { return (try JSONDecoder().decode(T.self, from: Data(lock.withLock { try mock(task, prompt) }.utf8)), "mock") }
         guard !key.isEmpty else { throw AIError("Add your free Gemini key in Settings first.") }
-        var order = try await models()
-        if let avoid, let i = order.firstIndex(of: avoid) {
-            // Another strong model goes first. A lite model only helps when nothing else is left.
-            order.remove(at: i)
-            order.insert(avoid, at: order.firstIndex { $0.contains("lite") } ?? order.count)
-        }
-        let awake = order.filter { (restUntil[$0] ?? .distantPast) < Date() }
-        if !awake.isEmpty { order = awake }
+        let all = try await models()
+        var order = all.filter { !isResting($0) }
+        if order.isEmpty { order = all }
+        if second, order.count > 1, !order[1].contains("lite") { order.swapAt(0, 1) }
 
         var parts: [[String: Any]] = [["text": prompt]]
         if let image { parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": image.base64EncodedString()]], at: 0) }
-        var last = "Gemini didn't answer. Try again in a minute."
-        for model in order {
-            for withThinking in [true, false] {
-                try Task.checkCancellation()
-                var config: [String: Any] = ["responseMimeType": "application/json", "responseJsonSchema": schema]
-                if withThinking { config["thinkingConfig"] = ["thinkingLevel": thinking] }
-                var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
-                req.httpMethod = "POST"
-                req.timeoutInterval = 150
-                req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-                req.setValue("application/json", forHTTPHeaderField: "content-type")
-                req.httpBody = try JSONSerialization.data(withJSONObject: ["contents": [["role": "user", "parts": parts]], "generationConfig": config])
-                let data: Data, resp: URLResponse
-                do { (data, resp) = try await URLSession.shared.data(for: req) } catch let e as URLError {
-                    if e.code == .cancelled { throw CancellationError() }
-                    if e.code == .timedOut { last = "Gemini took too long. Try again."; restUntil[model] = Date().addingTimeInterval(60); break }
-                    throw AIError(e.code == .notConnectedToInternet ? "You're offline. The problem is saved, so you can solve it later." : "The connection dropped. Try again.")
-                }
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                if code == 200 {
-                    if let v: T = parse(json) { return (v, model) }
-                    last = "Gemini gave an answer the app couldn't read. Try again."
-                    break
-                }
-                let msg = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
-                if code == 401 || msg.lowercased().contains("api key") { throw badKey }
-                if code == 400 { last = "Gemini refused the request: \(msg)"; continue } // maybe no such thinking level
-                if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
-                if code == 429 {
-                    last = "Today's free Gemini limit may be used up. Try again in a minute, or tomorrow."
-                    restUntil[model] = Date().addingTimeInterval(String(decoding: data, as: UTF8.self).contains("PerDay") ? 1800 : 60)
-                } else if code >= 500 {
-                    last = "Gemini is busy. Try again in a minute."
-                    restUntil[model] = Date().addingTimeInterval(30)
-                } else { last = msg }
-                break
+        var config: [String: Any] = ["responseMimeType": "application/json", "responseJsonSchema": schema]
+        let contents: [[String: Any]] = [["role": "user", "parts": parts]]
+        let plain = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
+        config["thinkingConfig"] = ["thinkingLevel": thinking]
+        let body = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
+        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : 8
+
+        return try await withThrowingTaskGroup(of: Outcome<T>.self) { group in
+            defer { group.cancelAll() }
+            var next = 0, running = 0
+            func start() {
+                guard next < order.count else { return }
+                let model = order[next]
+                next += 1; running += 1
+                group.addTask { await attempt(T.self, model, body: body, plain: plain) }
+                group.addTask { try? await Task.sleep(for: .seconds(patience)); return .slow }
             }
+            start()
+            var last = "Gemini didn't answer. Try again in a minute."
+            while let o = try await group.next() {
+                try Task.checkCancellation()
+                switch o {
+                case .value(let v, let m): return (v, m)
+                case .fatal(let e): throw e
+                case .slow: if running < 3 { start() }
+                case .failed(let why):
+                    last = why; running -= 1
+                    if next < order.count { start() } else if running == 0 { throw AIError(last) }
+                }
+            }
+            throw AIError(last)
         }
-        throw AIError(last)
+    }
+
+    private static func attempt<T: Decodable>(_ type: T.Type, _ model: String, body: Data, plain: Data) async -> Outcome<T> {
+        var why = ""
+        for data in [body, plain] {
+            var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 100
+            req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.httpBody = data
+            let raw: Data, resp: URLResponse
+            do { (raw, resp) = try await URLSession.shared.data(for: req) } catch {
+                switch (error as? URLError)?.code {
+                case .cancelled?: return .fatal(CancellationError())
+                case .timedOut?: rest(model, 120); return .failed("Gemini took too long. Try again.")
+                case .notConnectedToInternet?: return .fatal(AIError("You're offline. The problem is saved, so you can solve it later."))
+                default: return .fatal(AIError("The connection dropped. Try again."))
+                }
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]
+            if code == 200 {
+                if let v: T = parse(json) { return .value(v, model) }
+                return .failed("Gemini gave an answer the app couldn't read. Try again.")
+            }
+            let msg = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
+            if code == 401 || msg.lowercased().contains("api key") { return .fatal(badKey) }
+            if code == 400 { why = "Gemini refused the request: \(msg)"; continue } // maybe no such thinking level
+            if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
+            if code == 429 {
+                rest(model, String(decoding: raw, as: UTF8.self).contains("PerDay") ? 1800 : 60)
+                return .failed("Today's free Gemini limit may be used up. Try again in a minute, or tomorrow.")
+            }
+            if code >= 500 { rest(model, 60); return .failed("Gemini is busy. Try again in a minute.") }
+            return .failed(msg)
+        }
+        return .failed(why)
     }
 
     static func parse<T: Decodable>(_ json: [String: Any]?) -> T? {

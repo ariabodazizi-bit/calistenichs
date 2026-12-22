@@ -28,7 +28,7 @@ struct ProblemView: View {
             if let w = solver.working[id] {
                 Card {
                     HStack(spacing: 12) { ProgressView(); Text(w) }
-                    Text("This can take a minute or two. Keep the app open.").font(.footnote).foregroundStyle(.secondary)
+                    Text(p.solution == nil ? "Keep the app open." : "You can read the solution below, but the answer isn't checked yet.").font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
                 if let e = solver.errors[id] {
@@ -41,7 +41,7 @@ struct ProblemView: View {
                 }
             }
 
-            if let s = p.solution, solver.working[id] == nil {
+            if let s = p.solution {
                 if !p.answer.isEmpty {
                     Card(fill: p.quizzable ? Theme.wine : Theme.card) {
                         Text(!p.quizzable ? "Possible answer" : p.book.isEmpty ? "Answer" : "Answer from your book").font(.subheadline).foregroundStyle(Theme.ivory.opacity(0.75))
@@ -49,7 +49,8 @@ struct ProblemView: View {
                     }
                 }
                 SolutionView(s: s)
-                if p.quizzable { BigButton(title: "Practice it now", fill: Theme.raised) { quiz = true } }
+                if let t = p.timing { Text(t).font(.caption).foregroundStyle(.secondary) }
+                if p.quizzable, solver.working[id] == nil { BigButton(title: "Practice it now", fill: Theme.raised) { quiz = true } }
             }
         }
         .toolbar {
@@ -91,7 +92,12 @@ struct ProblemView: View {
         case .once:
             Notice(icon: "exclamationmark.circle.fill", color: Theme.warn, title: "Solved only once", text: "The second check couldn't run, so the answer may be wrong.")
             BigButton(title: "Check it again", fill: Theme.raised) { solver.solve(id, store: store) }
-        case nil: EmptyView()
+        case .majority:
+            Notice(icon: "exclamationmark.circle.fill", color: Theme.warn, title: "2 of 3 solutions agree",
+                   text: "One solution gave \(p.other ?? "something else") instead. Probably right, but check it with your book.")
+        case nil:
+            Notice(icon: "exclamationmark.circle.fill", color: Theme.warn, title: "Not checked yet", text: "The check was interrupted, so the answer may be wrong.")
+            BigButton(title: "Check it now", fill: Theme.raised) { solver.solve(id, store: store) }
         }
     }
 }

@@ -12,8 +12,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: "Physics"
-        CFBundleShortVersionString: "1.0.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.0.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {UIColorName: Launch}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true

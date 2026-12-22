@@ -70,7 +70,9 @@ enum SelfTest {
             return try? await Trainer.solve(text: "A car", diagram: "", photo: nil, book: book)
         }
         var r = await pipeline(["5 m/s", "5.02 m/s"]); check(r?.check == .agreed, "two agree")
-        r = await pipeline(["5 m/s", "7 m/s"], same: true); check(r?.check == .disagreed && r?.other == "7 m/s", "two disagree")
+        r = await pipeline(["5 m/s", "7 m/s"], same: true); check(r?.check == .disagreed && Set([r?.other, r?.solution.answers.line]) == ["5 m/s", "7 m/s"], "two disagree")
+        r = await pipeline(["5 m/s", "7 m/s", "7.01 m/s"]); check(r?.check == .majority && r?.other == "5 m/s" && r?.solution.answers.line == "7.01 m/s", "third decides")
+        r = await pipeline(["5 m/s", "7 m/s", "9 m/s"]); check(r?.check == .disagreed, "three different")
         r = await pipeline(["5 m/s"]); check(r?.check == .once, "second failed")
         r = await pipeline(["5 m/s"], book: "5,0 m/s"); check(r?.check == .book, "book match")
         r = await pipeline(["5 m/s"], book: "3 m/s", explain: "{\"reached\":true,\"solution\":\(json("3 m/s"))}"); check(r?.check == .bookAfter && r?.other == "5 m/s", "book explained")

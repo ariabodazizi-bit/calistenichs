@@ -132,12 +132,12 @@ final class Awake {
 }
 
 extension UIImage {
-    /// Upright, at most 2200 px, ready to send.
-    func forReading() -> Data? {
-        let k = min(1, 2200 / max(size.width * scale, size.height * scale))
+    /// Upright and not too big, ready to send.
+    func forReading(max longest: CGFloat = 2200, quality: CGFloat = 0.85) -> Data? {
+        let k = min(1, longest / Swift.max(size.width * scale, size.height * scale))
         let s = CGSize(width: size.width * scale * k, height: size.height * scale * k)
         let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
-        return UIGraphicsImageRenderer(size: s, format: f).image { _ in draw(in: CGRect(origin: .zero, size: s)) }.jpegData(compressionQuality: 0.85)
+        return UIGraphicsImageRenderer(size: s, format: f).image { _ in draw(in: CGRect(origin: .zero, size: s)) }.jpegData(compressionQuality: quality)
     }
 }
 
