@@ -2,7 +2,26 @@ import Foundation
 
 struct AIError: LocalizedError {
     let errorDescription: String?
-    init(_ s: String) { errorDescription = s }
+    /// What really happened with each model, to show under the message.
+    var details = ""
+    init(_ s: String, details: String = "") { errorDescription = s; self.details = details }
+}
+
+/// Watches how much of a photo has been sent, to tell a slow connection from a slow Gemini.
+final class Upload: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var last: [String: String] = [:]
+    let model: String
+    private let began = Date()
+    init(_ model: String) { self.model = model; super.init(); set("nothing sent yet") }
+    private func set(_ s: String) { Self.lock.withLock { Self.last[model] = s } }
+    var state: String { Self.lock.withLock { Self.last[model] ?? "" } }
+    static func report() -> String { lock.withLock { last.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n") } }
+    static func clear() { lock.withLock { last = [:] } }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        let s = Int(Date().timeIntervalSince(began))
+        set(totalBytesSent >= totalBytesExpectedToSend ? "all sent after \(s) s" : "\(totalBytesSent / 1000) of \(totalBytesExpectedToSend / 1000) KB sent after \(s) s")
+    }
 }
 
 /// Free Gemini API. Every call returns JSON in a given shape.
@@ -56,63 +75,91 @@ enum Gemini {
 
     static let badKey = AIError("Your Gemini key doesn't work. Check it in Settings.")
 
-    private enum Outcome<T> { case value(T, String), failed(String), fatal(Error), slow }
+    private enum Outcome<T> { case value(T, String), failed(String, String), fatal(Error), slow, over }
+
+    /// Why a 200 answer has nothing usable in it, such as RECITATION when it won't copy a printed book.
+    static func stop(_ json: [String: Any]?) -> String {
+        if let b = (json?["promptFeedback"] as? [String: Any])?["blockReason"] as? String { return "blocked: \(b)" }
+        guard let c = (json?["candidates"] as? [[String: Any]])?.first else { return "no answer inside" }
+        return c["finishReason"] as? String ?? "no reason given"
+    }
 
     /// Asks the strongest free model. When it is busy the next one takes over, and when it is slow the next one starts
     /// next to it and the first good answer wins. `second` starts with another model, to get an independent solution.
-    static func ask<T: Decodable>(_ type: T.Type, task: String, prompt: String, image: Data? = nil, schema: [String: Any],
+    /// `reworded` is sent instead when Gemini refuses to copy printed text word for word.
+    static func ask<T: Decodable>(_ type: T.Type, task: String, prompt: String, reworded: String? = nil, image: Data? = nil, schema: [String: Any],
                                   thinking: String, second: Bool = false) async throws -> (T, String) {
         if let mock { return (try JSONDecoder().decode(T.self, from: Data(lock.withLock { try mock(task, prompt) }.utf8)), "mock") }
         guard !key.isEmpty else { throw AIError("Add your free Gemini key in Settings first.") }
         let all = try await models()
         var order = all.filter { !isResting($0) }
         if order.isEmpty { order = all }
+        if image != nil { Upload.clear() }
         // Copying text needs no deep thinking: the small, quick models go first.
         let quick = thinking == "minimal"
         if quick { order = order.filter { $0.contains("lite") } + order.filter { !$0.contains("lite") } }
         if second, order.count > 1, !order[1].contains("lite") { order.swapAt(0, 1) }
 
-        var parts: [[String: Any]] = [["text": prompt]]
-        if let image { parts.insert(["inlineData": ["mimeType": "image/jpeg", "data": image.base64EncodedString()]], at: 0) }
+        let picture = image.map { ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]] as [String: Any] }
+        func ask(_ text: String) -> [[String: Any]] { [["role": "user", "parts": (picture.map { [$0] } ?? []) + [["text": text]]]] }
         var config: [String: Any] = ["responseMimeType": "application/json", "responseJsonSchema": schema]
-        let contents: [[String: Any]] = [["role": "user", "parts": parts]]
+        let contents = ask(prompt)
         let plain = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
         config["thinkingConfig"] = ["thinkingLevel": thinking]
         let body = try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config])
         config["thinkingConfig"] = ["thinkingLevel": "low"]
         let bigBody = quick ? try JSONSerialization.data(withJSONObject: ["contents": contents, "generationConfig": config]) : body // the big ones can't think that little
-        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : quick ? 5 : 8
+        let other = try reworded.map { try JSONSerialization.data(withJSONObject: ["contents": ask($0), "generationConfig": ["responseMimeType": "application/json", "responseJsonSchema": schema]]) }
+        // Last resort when it refuses the form itself: describe the shape in words.
+        let shape = String(decoding: try JSONSerialization.data(withJSONObject: schema, options: .sortedKeys), as: UTF8.self)
+        let bare = try JSONSerialization.data(withJSONObject: ["contents": ask(prompt + "\n\nAnswer only with JSON that fits this JSON schema:\n" + shape)])
+        let patience: Double = thinking == "high" ? 30 : thinking == "medium" ? 18 : 8
 
         return try await withThrowingTaskGroup(of: Outcome<T>.self) { group in
             defer { group.cancelAll() }
             var next = 0, running = 0
+            if image != nil { group.addTask { try? await Task.sleep(for: .seconds(quick ? 45 : 80)); return .over } }
             func start() {
                 guard next < order.count else { return }
                 let model = order[next]
                 next += 1; running += 1
-                group.addTask { await attempt(T.self, model, body: model.contains("lite") ? body : bigBody, plain: plain, timeout: quick ? 30 : 100) }
+                group.addTask { await attempt(T.self, model, bodies: [model.contains("lite") ? body : bigBody, plain, bare], reworded: other, photo: image != nil, timeout: image != nil ? (quick ? 25 : 60) : 100) }
                 group.addTask { try? await Task.sleep(for: .seconds(patience)); return .slow }
             }
             start()
             var last = "Gemini didn't answer. Try again in a minute."
+            var notes = image.map { ["photo: \($0.count / 1000) KB"] } ?? []
             while let o = try await group.next() {
                 try Task.checkCancellation()
                 switch o {
                 case .value(let v, let m): return (v, m)
                 case .fatal(let e): throw e
-                case .slow: if running < 3 { start() }
-                case .failed(let why):
-                    last = why; running -= 1
-                    if next < order.count { start() } else if running == 0 { throw AIError(last) }
+                case .slow: if running < (image == nil ? 3 : 2) { start() } // two photos at once are enough for a slow connection
+                case .over:
+                    let sent = Upload.report()
+                    throw AIError("Gemini took too long. Your connection may be slow.", details: (notes + (sent.isEmpty ? [] : [sent])).joined(separator: "\n"))
+                case .failed(let why, let note):
+                    last = why; running -= 1; notes.append(note)
+                    if next < order.count { start() } else if running == 0 { throw AIError(last, details: notes.joined(separator: "\n")) }
                 }
             }
-            throw AIError(last)
+            throw AIError(last, details: notes.joined(separator: "\n"))
         }
     }
 
-    private static func attempt<T: Decodable>(_ type: T.Type, _ model: String, body: Data, plain: Data, timeout: Double) async -> Outcome<T> {
-        var why = ""
-        for data in [body, plain] {
+    private static func attempt<T: Decodable>(_ type: T.Type, _ model: String, bodies: [Data], reworded: Data?, photo: Bool, timeout: Double) async -> Outcome<T> {
+        var why = "", queue = bodies, spare = reworded, log: [String] = []
+        let began = Date()
+        func note(_ s: String) -> String {
+            log.append(s)
+            return "\(model): \(log.joined(separator: ", then ")) (\(Int(Date().timeIntervalSince(began))) s)"
+        }
+        // A new session for a photo starts on plain HTTP/2. Some networks slow down big uploads over HTTP/3.
+        let session = photo ? URLSession(configuration: .ephemeral) : URLSession.shared
+        defer { if photo { session.finishTasksAndInvalidate() } }
+        let upload = photo ? Upload(model) : nil
+        while !queue.isEmpty {
+            let data = queue.removeFirst()
             var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!)
             req.httpMethod = "POST"
             req.timeoutInterval = timeout
@@ -120,32 +167,35 @@ enum Gemini {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = data
             let raw: Data, resp: URLResponse
-            do { (raw, resp) = try await URLSession.shared.data(for: req) } catch {
+            do { (raw, resp) = try await session.data(for: req, delegate: upload) } catch {
                 switch (error as? URLError)?.code {
                 case .cancelled?: return .fatal(CancellationError())
-                case .timedOut?: rest(model, 120); return .failed("Gemini took too long. Try again.")
+                case .timedOut?: rest(model, 120); return .failed("Gemini took too long. Try again.", note("no answer in time, \(upload?.state ?? "text only")"))
                 case .notConnectedToInternet?: return .fatal(AIError("You're offline. The problem is saved, so you can solve it later."))
-                default: return .fatal(AIError("The connection dropped. Try again."))
+                default: return .failed("The connection dropped. Try again.", note("connection error \((error as? URLError)?.code.rawValue ?? 0), \(upload?.state ?? "text only")"))
                 }
             }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]
             if code == 200 {
                 if let v: T = parse(json) { return .value(v, model) }
-                return .failed("Gemini gave an answer the app couldn't read. Try again.")
+                let reason = stop(json)
+                why = reason == "STOP" ? "Gemini's answer was damaged. Try again." : "Gemini stopped before it finished (\(reason))."
+                if let s = spare { spare = nil; queue = [s]; log.append(reason); continue }
+                return .failed(why, note(reason == "STOP" ? "damaged answer" : reason))
             }
             let msg = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(code)"
             if code == 401 || msg.lowercased().contains("api key") { return .fatal(badKey) }
-            if code == 400 { why = "Gemini refused the request: \(msg)"; continue } // maybe no such thinking level
+            if code == 400 { why = "Gemini refused the request."; log.append("400 \(msg.prefix(160))"); continue } // maybe no such thinking level
             if code == 404 { UserDefaults.standard.removeObject(forKey: "gemini.models") }
             if code == 429 {
                 rest(model, String(decoding: raw, as: UTF8.self).contains("PerDay") ? 1800 : 60)
-                return .failed("Today's free Gemini limit may be used up. Try again in a minute, or tomorrow.")
+                return .failed("Today's free Gemini limit may be used up. Try again in a minute, or tomorrow.", note("429 \(msg.prefix(160))"))
             }
-            if code >= 500 { rest(model, 60); return .failed("Gemini is busy. Try again in a minute.") }
-            return .failed(msg)
+            if code >= 500 { rest(model, 60); return .failed("Gemini is busy. Try again in a minute.", note("\(code)")) }
+            return .failed("Gemini couldn't answer.", note("\(code) \(msg.prefix(160))"))
         }
-        return .failed(why)
+        return .failed(why, note("no more ways to ask"))
     }
 
     /// Chat: plain text that appears while it is written.

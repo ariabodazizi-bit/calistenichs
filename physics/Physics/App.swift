@@ -67,6 +67,7 @@ struct DemoScreen: View {
         #if targetEnvironment(simulator)
         switch name {
         case "check": NavigationStack { CheckView(photo: nil, item: SelfTest.demoRead, more: []) { _ in } }
+        case "phone": NavigationStack { CheckView(photo: nil, item: .init(text: SelfTest.demoRead.text), more: [], gemini: .failed("photo: 180 KB\ngemini-3.5-flash-lite: no answer in time, 40 of 240 KB sent after 24 s (25 s)")) { _ in } }
         case "good": NavigationStack { ProblemView(id: store.problems[0].id) }
         case "warn": NavigationStack { ProblemView(id: store.problems[1].id) }
         case "subjects": NavigationStack { SubjectsView(sheet: true) }

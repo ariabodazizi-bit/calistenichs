@@ -72,31 +72,41 @@ enum Trainer {
         PROBLEM (checked by the student):
         \(text)
         \(diagram.isEmpty ? "" : "\nDIAGRAM (checked by the student):\n\(diagram)")
-        \(photo ? "\nThe photo is attached to help with the diagram. It may show other problems and the student's own wrong work: ignore those. Where the photo and the text above differ, the text above is right." : "")
+        \(photo ? "\nThe photo is attached to help with the diagram. It may show other problems and the student's own wrong work: ignore those. Where a number or word differs, the text above is right. But if the text is broken or misses a fraction, a formula or part of the figure, read that from the photo." : "")
         """
     }
 
     // MARK: Steps
 
     static func read(_ jpeg: Data) async throws -> [Read.Item] {
-        let prompt = """
-        Copy the physics problem or problems in this photo exactly, in their original language. Do not solve anything.
-        - Copy every number, unit, sign, subscript and answer option. Put each option on its own line.
+        let rules = """
+        - Keep every number, unit, sign, subscript and answer option. Put each option on its own line.
         - Ignore handwriting that is the student's own work, and any marked or circled answer.
         - "diagram": describe any figure so well that someone could solve the problem without seeing it: every label, value, angle, direction and connection, and for a graph every readable point. Leave it out if there is no figure. If two problems share a figure or an intro text, repeat it in both.
         - "unclear": list everything you could not read with certainty, such as "the mass could be 3 kg or 8 kg". Never guess silently.
         - If part of a problem is cut off, copy what you can see and say in "unclear" what is missing. If there is no physics problem at all, return an empty list.
         Write math as plain Unicode text, never LaTeX.
         """
+        let exact = "Copy the physics problem or problems in this photo exactly, in their original language. Do not solve anything.\n" + rules
+        // Gemini sometimes refuses to copy a printed book word for word.
+        let reworded = "Read the physics problem or problems in this photo and restate each one in your own words, in its original language. Change the wording of the sentences, but never a number, unit, symbol, condition or answer option, and leave nothing out. Do not solve anything.\n" + rules
         let shape = obj(["problems": arr(obj([
             "number": str("Problem number as printed"), "text": str("The full problem text"),
             "diagram": str("Description of the figure"), "unclear": arr(["type": "string"]),
         ], optional: ["number", "diagram", "unclear"]))])
-        let r = try await Gemini.ask(Read.self, task: "read", prompt: prompt, image: jpeg, schema: shape, thinking: "minimal").0
+        let r = try await Gemini.ask(Read.self, task: "read", prompt: exact, reworded: reworded, image: jpeg, schema: shape, thinking: "minimal").0
         return r.problems.map { i in var j = i; j.text = clean(i.text); j.diagram = i.diagram.map(clean); return j }
     }
 
     static func solveOnce(_ text: String, _ diagram: String, photo: Data?, thinking: String = "medium", second: Bool = false) async throws -> (Solution, String) {
+        guard let photo else { return try await solveOnce(text, diagram, picture: nil, thinking: thinking, second: second) }
+        do { return try await solveOnce(text, diagram, picture: photo, thinking: thinking, second: second) } catch let e as AIError where !e.details.isEmpty {
+            // Sending the photo failed. The words alone are often enough, and Gemini has to say when they are not.
+            return try await solveOnce(text, diagram + "\n(There is a figure, but it couldn't be sent. If the answer depends on something that only the figure shows, say so in \"problem\".)", picture: nil, thinking: thinking, second: second)
+        }
+    }
+
+    private static func solveOnce(_ text: String, _ diagram: String, picture photo: Data?, thinking: String, second: Bool) async throws -> (Solution, String) {
         let prompt = """
         Solve this physics problem.
         First list what is given and what is asked. Work it out carefully, then check it: units, signs, size of the result, and a second method if there is one. Fix any mistake before you answer.
@@ -362,7 +372,10 @@ final class Solver: ObservableObject {
                 })
                 if ![.disagreed, .bookFailed].contains(r.check) { store.learn(r.solution.formulas ?? [], problem: id) }
                 put { show(&$0, r.solution); $0.check = r.check; $0.other = r.other; $0.timing = timing + ", checked after \(seconds()) s" }
-            } catch { errors[id] = error.localizedDescription }
+            } catch {
+                let d = (error as? AIError)?.details ?? ""
+                errors[id] = error.localizedDescription + (d.isEmpty ? "" : "\n\n" + d)
+            }
         }
     }
 }

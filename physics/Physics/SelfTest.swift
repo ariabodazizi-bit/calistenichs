@@ -1,5 +1,8 @@
 #if targetEnvironment(simulator)
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// CI runs this in the simulator with -selftest YES.
 @MainActor
@@ -8,6 +11,11 @@ enum SelfTest {
         var bad: [String] = []
         func check(_ ok: Bool, _ name: String) { if !ok { bad.append(name) } }
 
+        check(Gemini.stop(["candidates": [["finishReason": "RECITATION"]]]) == "RECITATION" && Gemini.stop([:]) == "no answer inside", "stop reason")
+        check(PhoneReader.joinLines(["2. Ağırlığı önemsiz çu-", "buk üzerindeki K", "cismi", "A) 2", "B) 4"]) == "2. Ağırlığı önemsiz çubuk üzerindeki K cismi\nA) 2\nB) 4", "joined lines")
+        #if canImport(UIKit)
+        print("PHONE READER: \(await PhoneReader.text(testPage()))")
+        #endif
         // Reading numbers
         func num(_ s: String, _ v: Double?) { let n = Compare.number(s)?.value; check(v == nil ? n == nil : n.map { abs($0 - v!) <= abs(v!) * 1e-9 } ?? false, "number \(s) = \(String(describing: n))") }
         num("5 m/s", 5); num("1,5 N", 1.5); num("1,500 J", nil); num("0,125 J", 0.125); num("3 x 10^8 m/s", 3e8); num("3×10⁸ m/s", 3e8); num("2.5·10⁻³ C", 0.0025)
@@ -132,6 +140,16 @@ enum SelfTest {
         return bad.isEmpty ? "SELFTEST OK" : "SELFTEST FAILED: " + bad.joined(separator: "; ")
     }
 
+    #if canImport(UIKit)
+    static func testPage() -> Data {
+        let r = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 400))
+        return r.jpegData(withCompressionQuality: 0.8) { c in
+            UIColor.white.setFill(); c.fill(CGRect(x: 0, y: 0, width: 900, height: 400))
+            ("Ağırlığı önemsiz çubuğun ucuna 5 kg'lık cisim asılıyor.\nÇubuk dengede olduğuna göre, gerilme kuvveti kaç N'dir?" as NSString)
+                .draw(in: CGRect(x: 40, y: 40, width: 820, height: 320), withAttributes: [.font: UIFont.systemFont(ofSize: 40), .foregroundColor: UIColor.black])
+        }
+    }
+    #endif
     /// The next such weekday, at midnight.
     static func day(_ d: Date, weekday: Int) -> Date {
         Store.day(d, plus: (weekday - Calendar.current.component(.weekday, from: d) + 7) % 7)

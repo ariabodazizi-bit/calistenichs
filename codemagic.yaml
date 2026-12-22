@@ -54,9 +54,10 @@ workflows:
           xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
           xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
           xcrun simctl launch --console "$ID" com.ariabod.physics -selftest YES | tee self.log
-          for s in home warn chat formulas subjects weekly; do
+          for s in home phone chat formulas subjects weekly; do
             xcrun simctl launch --terminate-running-process "$ID" com.ariabod.physics -demo YES -screen $s
             sleep 8; xcrun simctl io "$ID" screenshot $s.png
+            sips -Z 700 -s format jpeg -s formatOptions 45 $s.png --out $s.jpg > /dev/null; echo "SHOT $s $(base64 -i $s.jpg | tr -d '\n') END"
           done
           grep -q "SELFTEST OK" self.log
     artifacts:
