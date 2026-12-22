@@ -159,7 +159,7 @@ struct SubjectsView: View {
         List {
             Section {
                 HStack {
-                    TextField("New subject, like \(Topics.starter(store.area)[store.area == .physics ? 0 : 8])", text: $new).onSubmit(add)
+                    TextField("New subject, like \(Topics.starter(store.area)[store.area == .physics ? 0 : 12])", text: $new).onSubmit(add)
                     Button("Add", action: add).fontWeight(.semibold).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty || sorting)
                 }
                 if sorting { HStack(spacing: 12) { ProgressView(); Text("Moving formulas that fit it").foregroundStyle(.secondary) } }

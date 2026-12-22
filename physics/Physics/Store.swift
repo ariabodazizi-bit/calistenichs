@@ -9,6 +9,8 @@ struct AppData: Codable, Equatable {
     var chats: [String: [ChatLine]]?
     var subjects: [String]?
     var weekly: [WeeklyQuiz]?
+    /// Electricity has moved to the other half.
+    var electricityMoved: Bool?
 }
 
 struct TopicStat: Identifiable {
@@ -42,7 +44,7 @@ final class Store: ObservableObject {
             data = try Self.decoder.decode(AppData.self, from: raw)
             if data.subjects == nil, area == .physics {
                 // Version 1.0 had fixed English subjects.
-                for i in data.problems.indices { if let n = Topics.old.firstIndex(of: data.problems[i].topic) { data.problems[i].topic = Topics.starter[n] } }
+                for i in data.problems.indices { if let n = Topics.old.firstIndex(of: data.problems[i].topic) { data.problems[i].topic = Topics.firstList[n] } }
             }
             Topics.set(subjects, in: area)
         } catch {
@@ -58,9 +60,11 @@ final class Store: ObservableObject {
     var problems: [Problem] { data.problems }
     func problem(_ id: UUID) -> Problem? { data.problems.first { $0.id == id } }
 
-    private func save() {
-        if let d = try? Self.encoder.encode(data) { try? d.write(to: file, options: .atomic) }
+    @discardableResult private func save() -> Bool {
+        var ok = false
+        if let d = try? Self.encoder.encode(data) { ok = (try? d.write(to: file, options: .atomic)) != nil }
         if self === Store.shared || self === Store.electronics { Store.scheduleReminders() }
+        return ok
     }
 
     func add(_ p: Problem) { data.problems.insert(p, at: 0); save() }
@@ -77,6 +81,56 @@ final class Store: ObservableObject {
         other.learn((p.solution?.formulas ?? []).map { var f = $0; f.topic = Topics.other; return f }, problem: id)
         delete(id)
     }
+    /// Until 1.3 electricity and magnetism were in the first half. Moves those subjects once, with their problems, photos, chats
+    /// and formulas. Nothing is removed here before the other half is safely saved.
+    func moveElectricity(to other: Store) {
+        guard data.electricityMoved != true, loadProblem == nil, other.loadProblem == nil else { return }
+        let before = other.data
+        var to = other.data, copied: [String] = []
+        let names = (data.subjects ?? Topics.firstList).filter(Topics.isElectric)
+        let missing = names.filter { n in !other.subjects.contains { Topics.equal($0, n) } }
+        if !missing.isEmpty { to.subjects = other.subjects + missing }
+        let all = to.subjects ?? other.subjects
+        func name(_ t: String) -> String { all.first { Topics.equal($0, t) } ?? t }
+
+        let ps = problems.filter { Topics.isElectric($0.topic) }, ids = Set(ps.map(\.id))
+        for var p in ps where other.problem(p.id) == nil {
+            if let d = photoData(p) {
+                guard let n = other.savePhoto(d) else { copied.forEach(other.removePhoto); return }
+                copied.append(n); p.photo = n
+            }
+            p.topic = name(p.topic)
+            to.problems.append(p)
+            if let c = data.chats?[p.id.uuidString] { to.chats = (to.chats ?? [:]).merging([p.id.uuidString: c]) { a, _ in a } }
+        }
+        to.problems.sort { $0.created > $1.created }
+        for var f in formulas where Topics.isElectric(f.topic) {
+            f.topic = name(f.topic)
+            if let i = to.formulas?.firstIndex(where: { $0.same(as: f) }) {
+                if to.formulas![i].topic == Topics.other { to.formulas![i].topic = f.topic }
+            } else { to.formulas = (to.formulas ?? []) + [f] }
+        }
+        if to != before {
+            other.data = to
+            guard other.save() else { other.data = before; copied.forEach(other.removePhoto); return }
+            Topics.set(other.subjects, in: other.area)
+        }
+
+        ps.compactMap(\.photo).forEach(removePhoto)
+        for id in ids { data.chats?[id.uuidString] = nil }
+        data.problems.removeAll { ids.contains($0.id) }
+        data.formulas?.removeAll { Topics.isElectric($0.topic) }
+        data.subjects?.removeAll(where: Topics.isElectric)
+        // Open questions about them leave this half's weekly quiz. The other half asks them in its own next one.
+        if var q = data.weekly?.last {
+            q.items.removeAll { $0.right == nil && (Topics.isElectric($0.topic) || $0.problem.map(ids.contains) == true) }
+            data.weekly?.removeLast()
+            if !q.items.isEmpty { data.weekly?.append(q) }
+        }
+        data.electricityMoved = true
+        Topics.set(subjects, in: area); save()
+    }
+    private func removePhoto(_ n: String) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(n)) }
     func delete(_ id: UUID) {
         if let n = problem(id)?.photo { try? FileManager.default.removeItem(at: dir.appendingPathComponent(n)) }
         data.chats?[id.uuidString] = nil

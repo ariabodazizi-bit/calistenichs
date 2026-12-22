@@ -4,6 +4,7 @@ import SwiftUI
 struct PhysicsApp: App {
     @AppStorage("area") private var area = Area.physics
     @StateObject private var solver = Solver.shared
+    init() { Store.shared.moveElectricity(to: .electronics) }
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(Store.of(area)).environmentObject(solver)

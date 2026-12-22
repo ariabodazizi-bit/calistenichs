@@ -170,19 +170,28 @@ enum Topics {
     }
     static func set(_ s: [String], in a: Area) { lock.withLock { saved[a] = s } }
     static func starter(_ a: Area) -> [String] { a == .physics ? starter : electronics }
-    static let electronics = ["Temel Kavramlar ve Ohm Yasası", "Kirchhoff Yasaları", "Seri ve Paralel Devreler", "Thevenin ve Norton", "Kondansatörler",
+    /// These were in the first half until 1.3.
+    static let electricity = ["Elektrostatik", "Elektrik Devreleri", "Manyetizma", "Elektromanyetik İndüksiyon"]
+    /// Also finds subjects the user named, like "Elektrik Alan".
+    static func isElectric(_ t: String) -> Bool {
+        let s = t.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US")).replacingOccurrences(of: "ı", with: "i")
+        return ["elektr", "electr", "manyet", "magnet", "miknat", "induks", "induct", "kondans"].contains { s.contains($0) }
+    }
+    static let electronics = electricity + ["Temel Kavramlar ve Ohm Yasası", "Kirchhoff Yasaları", "Seri ve Paralel Devreler", "Thevenin ve Norton", "Kondansatörler",
                               "Bobinler", "RC, RL ve RLC Devreleri", "Alternatif Akım", "Diyotlar", "Doğrultucular ve Güç Kaynakları", "Transistörler",
                               "MOSFET'ler", "Yükselteçler", "Op-Amp'lar", "Filtreler", "Osilatörler", "Mantık Kapıları", "Sayısal Elektronik", "Ölçme ve Ölçü Aletleri"]
-    private static let electronicIcons = ["bolt", "arrow.triangle.branch", "rectangle.split.2x1", "equal.circle", "battery.100percent",
+    private static let electronicIcons = ["plus.forwardslash.minus", "powerplug", "scope", "bolt.circle", "bolt", "arrow.triangle.branch", "rectangle.split.2x1", "equal.circle", "battery.100percent",
                                           "tornado", "waveform.path", "alternatingcurrent", "arrowtriangle.right", "powerplug", "cpu",
                                           "memorychip", "speaker.wave.2", "plus.forwardslash.minus", "line.3.horizontal.decrease", "metronome", "switch.2", "number", "gauge.with.needle"]
     static var all: [String] { mine + [other] }
 
-    static let starter = ["Vektörler", "Bir Boyutta Hareket", "İki Boyutta Hareket", "Newton'ın Hareket Yasaları", "Sürtünme ve Eğik Düzlem",
+    static let starter = firstList.filter { !electricity.contains($0) }
+    /// What the first half had until 1.3.
+    static let firstList = ["Vektörler", "Bir Boyutta Hareket", "İki Boyutta Hareket", "Newton'ın Hareket Yasaları", "Sürtünme ve Eğik Düzlem",
                           "Çembersel Hareket", "Kütle Çekimi", "İş, Güç ve Enerji", "İtme ve Momentum", "Tork ve Denge", "Basınç ve Kaldırma Kuvveti",
                           "Isı ve Sıcaklık", "Basit Harmonik Hareket", "Dalgalar", "Optik", "Elektrostatik", "Elektrik Devreleri", "Manyetizma",
                           "Elektromanyetik İndüksiyon", "Modern Fizik"]
-    /// Names from version 1.0, in the order of `starter`.
+    /// Names from version 1.0, in the order of `firstList`.
     static let old = ["Units and vectors", "Motion in a line", "Projectile motion", "Newton's laws", "Friction and inclines",
                       "Circular motion", "Gravity", "Work and energy", "Momentum", "Rotation and torque", "Fluids and pressure",
                       "Heat and gases", "Oscillations", "Waves and sound", "Light and optics", "Electrostatics",
@@ -201,7 +210,7 @@ enum Topics {
     static func show(_ t: String) -> String { t == other ? "Unsorted" : t }
     static func icon(_ t: String) -> String {
         if t == other { return "tray" }
-        return starter.firstIndex(of: t).map { icons[$0] } ?? electronics.firstIndex(of: t).map { electronicIcons[$0] } ?? "book"
+        return firstList.firstIndex(of: t).map { icons[$0] } ?? electronics.firstIndex(of: t).map { electronicIcons[$0] } ?? "book"
     }
 }
 

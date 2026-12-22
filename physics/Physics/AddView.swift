@@ -84,7 +84,7 @@ struct AddView: View {
                 if Task.isCancelled { return }
                 items = found
                 if fromPhone, items.count == 1 { better = items[0] }
-                if items.isEmpty { error = "Gemini found no \(Area.now.rawValue) problem in the photo. Take it closer, with the whole problem in it." }
+                if items.isEmpty { error = "Gemini found no \(Area.now.field) problem in the photo. Take it closer, with the whole problem in it." }
                 if items.count == 1, chosen == nil { chosen = items[0] }
             } catch {
                 if Task.isCancelled { return }

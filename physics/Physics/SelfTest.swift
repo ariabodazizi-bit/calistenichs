@@ -95,6 +95,26 @@ enum SelfTest {
         try? await Trainer.sort(el)
         check(asked.contains("electronics") && asked.contains("Sensörler") && !asked.contains("Optik") && el.formulas[0].topic == "Temel Kavramlar ve Ohm Yasası", "sorted in its own half")
 
+        // Updating from 1.3 moves electricity over, once and with everything that belongs to it
+        let m = Store(dir: s.dir.appendingPathComponent("m")), e2 = Store(dir: s.dir.appendingPathComponent("e2"), area: .electronics)
+        m.addSubject("Elektrostatik"); m.addSubject("MIKNATISLAR"); e2.addSubject("Sensörler")
+        var charge = Problem(text: "Two charges", topic: "Elektrostatik", due: Date()); charge.photo = m.savePhoto(Data([1, 2, 3])); charge.attempts = [Attempt(date: Date(), right: false, newNumbers: false)]
+        let lens = Problem(text: "Lens", topic: "Optik", due: Date())
+        m.add(charge); m.add(lens); m.setChat(charge.id.uuidString, [ChatLine(mine: true, text: "Why?")])
+        m.learn([Formula(name: "Coulomb yasası", formula: "F = k·q₁·q₂/r²", meaning: "", topic: "Elektrostatik"), Formula(name: "Mercek", formula: "1/f = 1/a + 1/b", meaning: "", topic: "Optik")])
+        m.addWeekly(WeeklyQuiz(items: [.init(topic: "Elektrostatik", text: "a", answers: [], problem: charge.id), .init(topic: "Optik", text: "b", answers: [], problem: lens.id)]))
+        m.moveElectricity(to: e2)
+        for (a, b) in [(m, e2), (Store(dir: m.dir), Store(dir: e2.dir, area: .electronics))] { // now, and after a restart
+            let c = b.problem(charge.id)
+            check(a.problems.map(\.id) == [lens.id] && c?.topic == "Elektrostatik" && c?.attempts.count == 1 && c.flatMap(b.photoData) == Data([1, 2, 3]) && b.chat(charge.id.uuidString).count == 1, "electric problem moved")
+            check(a.formulas.map(\.name) == ["Mercek"] && b.formulas.map(\.name) == ["Coulomb yasası"] && b.formulas[0].topic == "Elektrostatik", "electric formula moved")
+            check(!a.subjects.contains(where: Topics.isElectric) && a.subjects.contains("Optik") && b.subjects.contains("MIKNATISLAR") && b.subjects.contains("Sensörler") && b.subjects.filter { $0 == "Elektrostatik" }.count == 1, "electric subjects moved")
+            check(a.weekly?.items.map(\.topic) == ["Optik"] && a.chat(charge.id.uuidString).isEmpty, "weekly quiz without them")
+        }
+        m.addSubject("Elektrostatik"); m.moveElectricity(to: e2); check(m.subjects.contains("Elektrostatik"), "moves only once")
+        check(Topics.starter.count == 16 && Topics.electronics.count == 23 && !Topics.starter.contains(where: Topics.isElectric), "starter lists")
+        Topics.set(s.subjects, in: .physics); Topics.set(el.subjects, in: .electronics)
+
         // Weekly quiz
         s.update(p.id) { $0.solution?.formulas = [n2]; $0.book = ""; $0.check = .agreed; $0.created = Date() }
         let later = Date().addingTimeInterval(1)
