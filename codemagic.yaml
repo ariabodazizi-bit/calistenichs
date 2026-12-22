@@ -1,0 +1,32 @@
+# Backup for .github/workflows/physics.yml: makes the unsigned install file on a Codemagic Mac.
+# Started by hand only.
+workflows:
+  physics:
+    name: Physics app
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 26.6
+    scripts:
+      - name: Create the Xcode project
+        script: |
+          brew install xcodegen
+          cd "$CM_BUILD_DIR/physics" && xcodegen generate
+      - name: Build (unsigned)
+        script: |
+          cd "$CM_BUILD_DIR/physics"
+          xcodebuild -version
+          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || true
+          grep -E "error:|BUILD" build.log || true
+          test -f build/Build/Products/Release-iphoneos/Physics.app/Physics
+      - name: Make the install file
+        script: |
+          cd "$CM_BUILD_DIR/physics"
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Physics.app Payload/
+          zip -qry Physics.ipa Payload
+    artifacts:
+      - physics/Physics.ipa
+      - physics/build.log
