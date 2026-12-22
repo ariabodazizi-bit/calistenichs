@@ -30,3 +30,35 @@ workflows:
     artifacts:
       - physics/Physics.ipa
       - physics/build.log
+  physics-tests:
+    name: Physics tests
+    max_build_duration: 20
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 26.6
+    scripts:
+      - name: Build for the simulator
+        script: |
+          brew install xcodegen
+          cd "$CM_BUILD_DIR/physics" && xcodegen generate
+          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=$(uname -m) \
+            CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 || true
+          grep -E "error:|BUILD" sim.log || true
+          test -d simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+      - name: Self test
+        script: |
+          cd "$CM_BUILD_DIR/physics"
+          RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and "iOS-26" in x["identifier"]]; print(r[-1]["identifier"])')
+          ID=$(xcrun simctl create shots "iPhone 17 Pro Max" "$RT")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+          xcrun simctl launch --console "$ID" com.ariabod.physics -selftest YES | tee self.log
+          for s in home warn; do
+            xcrun simctl launch --terminate-running-process "$ID" com.ariabod.physics -demo YES -screen $s
+            sleep 12; xcrun simctl io "$ID" screenshot $s.png
+          done
+          grep -q "SELFTEST OK" self.log
+    artifacts:
+      - physics/*.png
+      - physics/self.log
