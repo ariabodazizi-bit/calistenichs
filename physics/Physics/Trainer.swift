@@ -32,7 +32,7 @@ enum Trainer {
 
     private static var formulaShape: [String: Any] {
         obj(["topic": ["type": "string", "enum": Topics.all, "description": "The subject this formula itself belongs to, which can differ from the problem's. 'Other' if none fits well"],
-             "name": str("The usual Turkish name, e.g. 'Newton'ın ikinci yasası' or 'Kosinüs teoremi'"), "formula": str("The general form with symbols only, no numbers, e.g. 'F = m·a'"),
+             "name": str("The usual Turkish name, e.g. 'Newton'ın ikinci yasası', 'Kosinüs teoremi' or 'Ohm yasası'"), "formula": str("The general form with symbols only, no numbers, e.g. 'F = m·a'"),
              "meaning": str("In Turkish: what it says and what each symbol means, with units, in one or two short sentences")])
     }
 
@@ -59,11 +59,12 @@ enum Trainer {
 
     static var style: String {
         let language = UserDefaults.standard.string(forKey: "language") ?? "problem"
-        let g = UserDefaults.standard.string(forKey: "g") ?? "9.8"
+        let given = Area.now == .physics ? "If the problem doesn't give g, use g = \(g) m/s². If it does, use the given value."
+            : "If the problem doesn't say otherwise, take silicon diodes and transistors with a 0.7 V drop and ideal op-amps, and name every such assumption in the steps."
         return """
         Write for a high school student, in \(language == "tr" ? "simple Turkish" : language == "en" ? "simple English" : "the same language as the problem"). Never use LaTeX, Markdown or $ signs. \
         Write math as plain Unicode text, like v² = u² + 2as or F = 5 × 10³ N.
-        If the problem doesn't give g, use g = \(g) m/s². If it does, use the given value.
+        \(given)
         """
     }
 
@@ -78,18 +79,19 @@ enum Trainer {
 
     // MARK: Steps
 
+    private static var g: String { UserDefaults.standard.string(forKey: "g") ?? "9.8" }
     static func read(_ jpeg: Data) async throws -> [Read.Item] {
         let rules = """
         - Keep every number, unit, sign, subscript and answer option. Put each option on its own line.
         - Ignore handwriting that is the student's own work, and any marked or circled answer.
-        - "diagram": describe any figure so well that someone could solve the problem without seeing it: every label, value, angle, direction and connection, and for a graph every readable point. Leave it out if there is no figure. If two problems share a figure or an intro text, repeat it in both.
+        - "diagram": describe any figure so well that someone could solve the problem without seeing it: every label, value, angle, direction and connection, for a circuit every part with its value, polarity and the points it connects, and for a graph every readable point. Leave it out if there is no figure. If two problems share a figure or an intro text, repeat it in both.
         - "unclear": list everything you could not read with certainty, such as "the mass could be 3 kg or 8 kg". Never guess silently.
-        - If part of a problem is cut off, copy what you can see and say in "unclear" what is missing. If there is no physics problem at all, return an empty list.
+        - If part of a problem is cut off, copy what you can see and say in "unclear" what is missing. If there is no \(Area.now.rawValue) problem at all, return an empty list.
         Write math as plain Unicode text, never LaTeX.
         """
-        let exact = "Copy the physics problem or problems in this photo exactly, in their original language. Do not solve anything.\n" + rules
+        let exact = "Copy the \(Area.now.rawValue) problem or problems in this photo exactly, in their original language. Do not solve anything.\n" + rules
         // Gemini sometimes refuses to copy a printed book word for word.
-        let reworded = "Read the physics problem or problems in this photo and restate each one in your own words, in its original language. Change the wording of the sentences, but never a number, unit, symbol, condition or answer option, and leave nothing out. Do not solve anything.\n" + rules
+        let reworded = "Read the \(Area.now.rawValue) problem or problems in this photo and restate each one in your own words, in its original language. Change the wording of the sentences, but never a number, unit, symbol, condition or answer option, and leave nothing out. Do not solve anything.\n" + rules
         let shape = obj(["problems": arr(obj([
             "number": str("Problem number as printed"), "text": str("The full problem text"),
             "diagram": str("Description of the figure"), "unclear": arr(["type": "string"]),
@@ -108,7 +110,7 @@ enum Trainer {
 
     private static func solveOnce(_ text: String, _ diagram: String, picture photo: Data?, thinking: String, second: Bool) async throws -> (Solution, String) {
         let prompt = """
-        Solve this physics problem.
+        Solve this \(Area.now.rawValue) problem.
         First list what is given and what is asked. Work it out carefully, then check it: units, signs, size of the result, and a second method if there is one. Fix any mistake before you answer.
         Give one entry in "answers" for each thing asked, in the order asked, with the unit the problem asks for. Keep full precision while calculating and round only at the end.
         Explain in 2 to 5 short steps. In "formulas", list every formula, law or theorem you used, in its general form.
@@ -133,7 +135,7 @@ enum Trainer {
     static func same(_ local: Bool?, _ a: String, _ b: String, text: String) async throws -> Bool {
         if let local { return local }
         let prompt = """
-        Are these two final answers to the same physics problem equal? Do not solve the problem.
+        Are these two final answers to the same \(Area.now.rawValue) problem equal? Do not solve the problem.
         Equal means the same value for every part asked, after converting units, within 1.5% for rounding. Equivalent expressions count as equal. \
         A different sign, direction, power of ten or option letter is not equal. If a part is missing in one of them, they are not equal. If you are not sure, say false.
 
@@ -166,10 +168,10 @@ enum Trainer {
             }
             await progress("Your book says something else. Looking for the reason")
             let prompt = """
-            A physics textbook gives this answer: \(book)
+            A textbook gives this answer: \(book)
             An earlier attempt got: \(mine.isEmpty ? "no answer" : mine)
             Find the correct way to reach the textbook's answer. Look for a misread quantity, a wrong assumption, another value of g or a unit change.
-            Set "reached" to true only if correct physics, using the problem's own data, really gives the textbook's answer. Never bend a step or change a number to make it fit.
+            Set "reached" to true only if correct theory, using the problem's own data, really gives the textbook's answer. Never bend a step or change a number to make it fit.
             If you can't reach it, set "reached" to false, give your best correct solution, and say in "doubt" in one or two simple sentences what doesn't fit. Textbooks can have misprints.
             \(style)
 
@@ -232,7 +234,7 @@ enum Trainer {
         struct List: Decodable { var formulas: [Formula] }
         let list = ps.map { p in "PROBLEM: \(p.text)\nSTEPS: " + (p.solution?.steps.map { "\($0.text) \($0.math ?? "")" }.joined(separator: " ") ?? "") }.joined(separator: "\n\n")
         let prompt = """
-        List every physics formula, law or theorem used in these solved problems, each one once, in its general form without numbers.
+        List every \(Area.now.rawValue) formula, law or theorem used in these solved problems, each one once, in its general form without numbers.
         \(style)
 
         \(list)
@@ -241,14 +243,15 @@ enum Trainer {
     }
 
     /// Finds the best subject for formulas and unsorted problems.
-    @MainActor static func sort(_ store: Store) async throws {
+    @MainActor static func sort(_ store: Store) async throws { try await Area.$bound.withValue(store.area) { try await sortBound(store) } }
+    @MainActor private static func sortBound(_ store: Store) async throws {
         struct Sorted: Decodable { struct One: Decodable { var number: Int; var topic: String }; var items: [One] }
         let fs = store.formulas.filter { $0.pinned != true }, ps = store.problems.filter { $0.topic == Topics.other }
         guard !fs.isEmpty || !ps.isEmpty else { return }
         let lines = fs.map { "\($0.name): \($0.formula)" } + ps.map { String($0.title.prefix(300)) }
         let prompt = """
-        Put each of these physics formulas and problems into the one subject it belongs to best. The subjects were chosen by a high school student. \
-        For example, the cosine theorem belongs to vectors. Use 'Other' only if none fits.
+        Put each of these \(Area.now.rawValue) formulas and problems into the one subject it belongs to best. The subjects were chosen by a high school student. \
+        \(Area.now == .physics ? "For example, the cosine theorem belongs to vectors." : "") Use 'Other' only if none fits.
 
         SUBJECTS: \(Topics.all.joined(separator: "; "))
 
@@ -282,7 +285,7 @@ enum Trainer {
             await progress("Writing new problems (\(start + 1) to \(start + group.count) of \(min(ps.count, 12)))")
             do {
                 let prompt = """
-                For each numbered physics problem, write one new problem of the same type: same method and difficulty, new numbers, a slightly different situation.
+                For each numbered \(Area.now.rawValue) problem, write one new problem of the same type: same method and difficulty, new numbers, a slightly different situation.
                 Each must be complete without a figure, realistic, and have exactly one numeric answer. State g if it is needed. No answer options, no hints, no solutions.
                 Write each in the language of its original, as plain text without LaTeX.
 
@@ -293,7 +296,7 @@ enum Trainer {
                 guard !new.isEmpty else { continue }
                 await progress("Checking the answers twice")
                 let solve = """
-                Solve each numbered physics problem. Work each one out carefully and check units, signs and size before you answer. \
+                Solve each numbered \(Area.now.rawValue) problem. Work each one out carefully and check units, signs and size before you answer. \
                 Give the final value with its unit. Explain in 2 to 4 short steps.
                 \(style)
 
@@ -323,7 +326,7 @@ enum Trainer {
         for _ in 0..<2 {
             await progress("Writing a similar problem")
             let prompt = """
-            Write one new physics problem that trains the same idea as the one below: same method and difficulty, new numbers, a slightly different situation.
+            Write one new \(Area.now.rawValue) problem that trains the same idea as the one below: same method and difficulty, new numbers, a slightly different situation.
             It must be complete without a figure, realistic, and have exactly one numeric answer. State g if it is needed. No answer options, no hints, no solution.
             Write it in the same language as the original, as plain text without LaTeX.
 
@@ -364,12 +367,12 @@ final class Solver: ObservableObject {
                 var timing = ""
                 // The text was read from the full photo already. A smaller one is enough for the figure and sends faster.
                 let small = store.photoData(p).flatMap(UIImage.init(data:))?.forReading(max: 1400, quality: 0.7)
-                let r = try await Trainer.solve(text: p.text, diagram: p.diagram, photo: small, book: p.book,
+                let r = try await Area.$bound.withValue(store.area) { try await Trainer.solve(text: p.text, diagram: p.diagram, photo: small, book: p.book,
                                                 progress: { self.working[id] = $0 },
                                                 early: { s, model in
                     timing = "First answer after \(seconds()) s (\(model))"
                     put { show(&$0, s); $0.check = nil; $0.other = nil; $0.timing = timing }
-                })
+                }) }
                 if ![.disagreed, .bookFailed].contains(r.check) { store.learn(r.solution.formulas ?? [], problem: id) }
                 put { show(&$0, r.solution); $0.check = r.check; $0.other = r.other; $0.timing = timing + ", checked after \(seconds()) s" }
             } catch {

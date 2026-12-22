@@ -4,6 +4,7 @@ import PhotosUI
 struct HomeView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var solver: Solver
+    @AppStorage("area") private var area = Area.physics
     @State private var adding: AddSource?
     @State private var picked: PhotosPickerItem?
     @State private var showPhotos = false
@@ -19,6 +20,7 @@ struct HomeView: View {
         let doubt = store.problems.filter { !$0.quizzable && solver.working[$0.id] == nil }
         NavigationStack {
             Page {
+                Picker("Section", selection: $area) { ForEach(Area.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
                 if due.isEmpty {
                     Card {
                         Text(store.problems.isEmpty ? "Start with one mistake" : "No quiz today").font(.display(26)).foregroundStyle(Theme.ivory)
@@ -55,8 +57,8 @@ struct HomeView: View {
                     ForEach(doubt) { p in NavigationLink(value: p.id) { ProblemRow(p: p) }.buttonStyle(.plain) }
                 }
             }
-            .navigationTitle("Physics")
-            .toolbar { Button("Settings", systemImage: "gearshape") { settings = true } }
+            .navigationTitle(store.area.title)
+            .toolbar { ToolbarItem(placement: .primaryAction) { Button("Settings", systemImage: "gearshape") { settings = true } } }
             .navigationDestination(for: UUID.self) { ProblemView(id: $0) }
             .navigationDestination(item: $opened) { ProblemView(id: $0) }
         }

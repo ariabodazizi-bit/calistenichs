@@ -162,12 +162,20 @@ enum Topics {
     /// Things that fit no subject. Shown as "Unsorted".
     static let other = "Other"
     private static let lock = NSLock()
-    private static var saved = starter
+    private static var saved: [Area: [String]] = [:]
     /// Set by the store, read while solving in the background.
     static var mine: [String] {
-        get { lock.withLock { saved } }
-        set { lock.withLock { saved = newValue } }
+        let a = Area.now
+        return lock.withLock { saved[a] } ?? starter(a)
     }
+    static func set(_ s: [String], in a: Area) { lock.withLock { saved[a] = s } }
+    static func starter(_ a: Area) -> [String] { a == .physics ? starter : electronics }
+    static let electronics = ["Temel Kavramlar ve Ohm Yasası", "Kirchhoff Yasaları", "Seri ve Paralel Devreler", "Thevenin ve Norton", "Kondansatörler",
+                              "Bobinler", "RC, RL ve RLC Devreleri", "Alternatif Akım", "Diyotlar", "Doğrultucular ve Güç Kaynakları", "Transistörler",
+                              "MOSFET'ler", "Yükselteçler", "Op-Amp'lar", "Filtreler", "Osilatörler", "Mantık Kapıları", "Sayısal Elektronik", "Ölçme ve Ölçü Aletleri"]
+    private static let electronicIcons = ["bolt", "arrow.triangle.branch", "rectangle.split.2x1", "equal.circle", "battery.100percent",
+                                          "tornado", "waveform.path", "alternatingcurrent", "arrowtriangle.right", "powerplug", "cpu",
+                                          "memorychip", "speaker.wave.2", "plus.forwardslash.minus", "line.3.horizontal.decrease", "metronome", "switch.2", "number", "gauge.with.needle"]
     static var all: [String] { mine + [other] }
 
     static let starter = ["Vektörler", "Bir Boyutta Hareket", "İki Boyutta Hareket", "Newton'ın Hareket Yasaları", "Sürtünme ve Eğik Düzlem",
@@ -193,7 +201,7 @@ enum Topics {
     static func show(_ t: String) -> String { t == other ? "Unsorted" : t }
     static func icon(_ t: String) -> String {
         if t == other { return "tray" }
-        return starter.firstIndex(of: t).map { icons[$0] } ?? "book"
+        return starter.firstIndex(of: t).map { icons[$0] } ?? electronics.firstIndex(of: t).map { electronicIcons[$0] } ?? "book"
     }
 }
 

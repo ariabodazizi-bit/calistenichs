@@ -59,6 +59,12 @@ struct ProblemView: View {
             Menu("More", systemImage: "ellipsis") {
                 Button("Edit", systemImage: "pencil") { editing = true }
                 if p.solution != nil { Button("Solve again", systemImage: "arrow.clockwise") { solver.solve(id, store: store) } }
+                let other: Area = store.area == .physics ? .electronics : .physics
+                Button("Move to \(other.title)", systemImage: other.icon) {
+                    let to = Store.of(other)
+                    dismiss(); store.moveOver(id, to: to)
+                    Task { try? await Trainer.sort(to) }
+                }
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
             }.disabled(solver.working[id] != nil)
         }

@@ -6,7 +6,7 @@ struct ListView: View {
         NavigationStack {
             Page {
                 if store.problems.isEmpty {
-                    Text("Problems you add show up here, sorted by topic.").foregroundStyle(.secondary)
+                    Text("Problems you add show up here, sorted by subject.").foregroundStyle(.secondary)
                 }
                 ForEach(store.topicStats()) { t in
                     SectionTitle(Topics.show(t.topic))
@@ -15,7 +15,7 @@ struct ListView: View {
                     }
                 }
             }
-            .navigationTitle("Mistakes")
+            .navigationTitle("Mistakes").toolbar { AreaMenu() }
             .navigationDestination(for: UUID.self) { ProblemView(id: $0) }
         }
     }
@@ -49,10 +49,10 @@ struct TopicsView: View {
                         .accessibilityElement(children: .combine)
                     }
                 } else {
-                    Text("Save a few problems and you'll see which topics to study first.").foregroundStyle(.secondary)
+                    Text("Save a few problems and you'll see which subjects to study first.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Weak spots")
+            .navigationTitle("Weak spots").toolbar { AreaMenu() }
         }
     }
     private func detail(_ t: TopicStat) -> String {

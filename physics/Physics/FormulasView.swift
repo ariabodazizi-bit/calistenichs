@@ -43,9 +43,12 @@ struct FormulasView: View {
             .navigationTitle("Formulas")
             .searchable(text: $search, prompt: "Search formulas")
             .toolbar {
-                Menu("Add", systemImage: "plus") {
-                    Button("New formula", systemImage: "function") { adding = true }
-                    Button("New subject", systemImage: "folder.badge.plus") { subjects = true }
+                AreaMenu()
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Add", systemImage: "plus") {
+                        Button("New formula", systemImage: "function") { adding = true }
+                        Button("New subject", systemImage: "folder.badge.plus") { subjects = true }
+                    }
                 }
             }
             .navigationDestination(for: UUID.self) { ProblemView(id: $0) }
@@ -81,7 +84,7 @@ struct FormulasView: View {
             defer { collecting = false }
             do {
                 let batch = Array(ps.prefix(15))
-                store.learn(try await Trainer.formulas(for: batch))
+                store.learn(try await Area.$bound.withValue(store.area) { try await Trainer.formulas(for: batch) })
                 for p in batch { store.update(p.id) { $0.solution?.formulas = [] } } // done, don't ask again
             } catch { self.error = error.localizedDescription }
         }
@@ -156,7 +159,7 @@ struct SubjectsView: View {
         List {
             Section {
                 HStack {
-                    TextField("New subject, like Vektörler", text: $new).onSubmit(add)
+                    TextField("New subject, like \(Topics.starter(store.area)[store.area == .physics ? 0 : 8])", text: $new).onSubmit(add)
                     Button("Add", action: add).fontWeight(.semibold).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty || sorting)
                 }
                 if sorting { HStack(spacing: 12) { ProgressView(); Text("Moving formulas that fit it").foregroundStyle(.secondary) } }

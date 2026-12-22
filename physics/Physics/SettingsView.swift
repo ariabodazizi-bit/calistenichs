@@ -23,7 +23,7 @@ struct SettingsView: View {
                 } footer: { Text("Gravity is only used when the problem doesn't give a value. Pick the one your class uses.") }
                     .listRowBackground(Theme.card)
                 Section {
-                    NavigationLink { SubjectsView() } label: { LabeledContent("Subjects", value: "\(store.subjects.count)") }
+                    NavigationLink { SubjectsView() } label: { LabeledContent("\(store.area.title) subjects", value: "\(store.subjects.count)") }
                     Picker("Weekly quiz on", selection: $quizDay) { ForEach(1...7, id: \.self) { Text(Calendar.current.weekdaySymbols[$0 - 1]).tag($0) } }
                     Toggle("Reminders", isOn: $reminders)
                 } footer: { Text("At 17:00 on days with a quiz, and at 16:00 for the weekly quiz.") }.listRowBackground(Theme.card)
@@ -31,8 +31,8 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-            .onChange(of: reminders) { _, on in if on { Store.askForReminders() }; store.scheduleReminders() }
-            .onChange(of: quizDay) { store.scheduleReminders() }
+            .onChange(of: reminders) { _, on in if on { Store.askForReminders() }; Store.scheduleReminders() }
+            .onChange(of: quizDay) { Store.scheduleReminders() }
         }
     }
 }

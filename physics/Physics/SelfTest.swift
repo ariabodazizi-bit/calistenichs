@@ -83,6 +83,18 @@ enum SelfTest {
         check(s.renameSubject("Vektörler", to: "Vektör") && s.formulas[1].topic == "Vektör" && !s.renameSubject("Vektör", to: "Optik"), "rename subject")
         s.deleteSubject("Vektör"); check(s.formulas[1].topic == Topics.other && !s.subjects.contains("Vektör"), "delete subject")
 
+        // Two halves that never mix
+        let el = Store(dir: s.dir.appendingPathComponent("e"), area: .electronics)
+        check(el.subjects == Topics.electronics && Area.$bound.withValue(.electronics) { Topics.match("diyotlar") == "Diyotlar" && Topics.match("Optik") == Topics.other } && Topics.match("Diyotlar") == Topics.other, "own subjects")
+        el.addSubject("Sensörler"); check(!s.subjects.contains("Sensörler"), "subjects stay apart")
+        var wrongPlace = Problem(text: "Diode", topic: "Optik", due: Date()); wrongPlace.solution = sol("2 V"); wrongPlace.solution?.formulas = [Formula(name: "Ohm yasası", formula: "V = I·R", meaning: "")]
+        s.add(wrongPlace); s.moveOver(wrongPlace.id, to: el)
+        check(s.problem(wrongPlace.id) == nil && el.problem(wrongPlace.id)?.topic == Topics.other && el.formulas.map(\.name) == ["Ohm yasası"] && !s.formulas.contains { $0.name == "Ohm yasası" }, "moved over")
+        var asked = ""
+        Gemini.mock = { _, p in asked = p; return "{\"items\":[{\"number\":0,\"topic\":\"Temel Kavramlar ve Ohm Yasası\"}]}" }
+        try? await Trainer.sort(el)
+        check(asked.contains("electronics") && asked.contains("Sensörler") && !asked.contains("Optik") && el.formulas[0].topic == "Temel Kavramlar ve Ohm Yasası", "sorted in its own half")
+
         // Weekly quiz
         s.update(p.id) { $0.solution?.formulas = [n2]; $0.book = ""; $0.check = .agreed; $0.created = Date() }
         let later = Date().addingTimeInterval(1)
@@ -170,6 +182,12 @@ enum SelfTest {
     static let demoRead = Trainer.Read.Item(number: "12", text: "A 2.0 kg block is released from rest on a smooth incline of 30°. Find its acceleration. (g = 9.8 m/s²)",
                                             diagram: "A block on an incline. The angle at the bottom is 30°.", unclear: ["The mass could be 2.0 kg or 20 kg"])
 
+    static func fillElectronics() {
+        let s = Store.electronics
+        for f in s.formulas { s.forget(f.id) }
+        s.learn([Formula(name: "Ohm yasası", formula: "V = I·R", meaning: "Gerilim V (V), akım I (A) ile direncin R (Ω) çarpımıdır.", topic: "Temel Kavramlar ve Ohm Yasası"),
+                 Formula(name: "RC zaman sabiti", formula: "τ = R·C", meaning: "Kondansatörün %63 dolması için geçen süre τ (s).", topic: "RC, RL ve RLC Devreleri")])
+    }
     static func fillDemo(_ store: Store) {
         for f in store.formulas { store.forget(f.id) }
         store.learn([Formula(name: "Newton'ın ikinci yasası", formula: "F = m·a", meaning: "Net kuvvet F (N), kütle m (kg) ile ivmenin a (m/s²) çarpımıdır.", topic: "Newton'ın Hareket Yasaları"),

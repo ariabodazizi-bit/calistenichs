@@ -21,6 +21,9 @@ struct TopicStat: Identifiable {
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
+    static let electronics = Store(dir: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Electronics"), area: .electronics)
+    static func of(_ a: Area) -> Store { a == .physics ? shared : electronics }
+    let area: Area
     /// Days until the next quiz, by stage.
     static let gaps = [1, 3, 7, 30]
 
@@ -29,17 +32,19 @@ final class Store: ObservableObject {
     let dir: URL
     private var file: URL { dir.appendingPathComponent("physics.json") }
 
-    init(dir: URL? = nil) {
+    init(dir: URL? = nil, area: Area = .physics) {
+        self.area = area
+        Topics.set(Topics.starter(area), in: area)
         self.dir = dir ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: self.dir, withIntermediateDirectories: true)
         guard let raw = try? Data(contentsOf: file) else { return }
         do {
             data = try Self.decoder.decode(AppData.self, from: raw)
-            if data.subjects == nil {
+            if data.subjects == nil, area == .physics {
                 // Version 1.0 had fixed English subjects.
                 for i in data.problems.indices { if let n = Topics.old.firstIndex(of: data.problems[i].topic) { data.problems[i].topic = Topics.starter[n] } }
             }
-            Topics.mine = data.subjects ?? Topics.starter
+            Topics.set(subjects, in: area)
         } catch {
             // Keep the unreadable file instead of writing over it.
             try? raw.write(to: self.dir.appendingPathComponent("physics-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
@@ -55,13 +60,22 @@ final class Store: ObservableObject {
 
     private func save() {
         if let d = try? Self.encoder.encode(data) { try? d.write(to: file, options: .atomic) }
-        if self === Store.shared { scheduleReminders() }
+        if self === Store.shared || self === Store.electronics { Store.scheduleReminders() }
     }
 
     func add(_ p: Problem) { data.problems.insert(p, at: 0); save() }
     func update(_ id: UUID, _ change: (inout Problem) -> Void) {
         guard let i = data.problems.firstIndex(where: { $0.id == id }) else { return }
         change(&data.problems[i]); save()
+    }
+    /// Puts a problem saved in the wrong half into the other one, with its photo and formulas.
+    func moveOver(_ id: UUID, to other: Store) {
+        guard var p = problem(id), other !== self else { return }
+        p.photo = photoData(p).flatMap(other.savePhoto)
+        p.topic = Topics.other; p.solution?.topic = Topics.other
+        other.add(p)
+        other.learn((p.solution?.formulas ?? []).map { var f = $0; f.topic = Topics.other; return f }, problem: id)
+        delete(id)
     }
     func delete(_ id: UUID) {
         if let n = problem(id)?.photo { try? FileManager.default.removeItem(at: dir.appendingPathComponent(n)) }
@@ -71,8 +85,8 @@ final class Store: ObservableObject {
 
     // MARK: Subjects
 
-    var subjects: [String] { data.subjects ?? Topics.starter }
-    private func setSubjects(_ s: [String]) { data.subjects = s; Topics.mine = s; save() }
+    var subjects: [String] { data.subjects ?? Topics.starter(area) }
+    private func setSubjects(_ s: [String]) { data.subjects = s; Topics.set(s, in: area); save() }
     @discardableResult func addSubject(_ name: String) -> Bool {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, n != Topics.other, !subjects.contains(where: { Topics.equal($0, n) }) else { return false }
@@ -205,9 +219,12 @@ final class Store: ObservableObject {
     static func askForReminders() { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
 
     /// One reminder at 17:00 on each day that has quizzes coming up.
-    func scheduleReminders(now: Date = Date()) {
+    static func scheduleReminders(now: Date = Date()) {
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        for a in Area.allCases { of(a).remind(now) }
+    }
+    private func remind(_ now: Date) {
         let c = UNUserNotificationCenter.current()
-        c.removeAllPendingNotificationRequests()
         guard UserDefaults.standard.object(forKey: "reminders") as? Bool ?? true else { return }
         let open = data.problems.filter { !$0.mastered && $0.quizzable }
         let week = weekMaterial(now)
@@ -216,24 +233,24 @@ final class Store: ObservableObject {
             for d in [next, Self.day(next, plus: 7)] {
                 guard let at = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: d), at > now else { continue }
                 let m = UNMutableNotificationContent()
-                m.title = "Weekly quiz"; m.body = "Your quiz about this week's problems and formulas is ready."; m.sound = .default
+                m.title = "Weekly \(area.rawValue) quiz"; m.body = "Your quiz about this week's problems and formulas is ready."; m.sound = .default
                 let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
-                c.add(UNNotificationRequest(identifier: "weekly", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+                c.add(UNNotificationRequest(identifier: "weekly-\(area.rawValue)", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
                 break
             }
         }
-        for n in 0..<31 {
+        for n in 0..<30 { // iOS keeps 64 reminders for both halves together
             let start = Self.day(now, plus: n), end = Self.day(now, plus: n + 1)
             let new = open.filter { $0.due >= start && $0.due < end }.count
             let total = open.filter { $0.due < end }.count
             guard new > 0 || (n < 3 && total > 0),
                   let at = Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: start), at > now else { continue }
             let m = UNMutableNotificationContent()
-            m.title = "Physics quiz"
+            m.title = "\(area.title) quiz"
             m.body = total == 1 ? "1 problem is ready to try again." : "\(total) problems are ready to try again."
             m.sound = .default
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
-            c.add(UNNotificationRequest(identifier: "quiz-\(n)", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+            c.add(UNNotificationRequest(identifier: "quiz-\(area.rawValue)-\(n)", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
         }
     }
 }

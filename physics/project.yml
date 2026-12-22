@@ -12,13 +12,13 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: "Physics"
-        CFBundleShortVersionString: "1.2.2"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.3.0"
+        CFBundleVersion: "7"
         UILaunchScreen: {UIColorName: Launch}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        NSCameraUsageDescription: "To take a photo of a physics problem."
+        NSCameraUsageDescription: "To take a photo of a problem."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ariabod.physics

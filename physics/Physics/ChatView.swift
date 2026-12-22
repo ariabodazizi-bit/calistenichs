@@ -2,7 +2,8 @@ import SwiftUI
 
 @MainActor
 final class ChatBrain: ObservableObject {
-    static let shared = ChatBrain(store: .shared)
+    private static let all = Dictionary(uniqueKeysWithValues: Area.allCases.map { ($0, ChatBrain(store: .of($0))) })
+    static func of(_ a: Area) -> ChatBrain { all[a]! }
     let store: Store
     /// What Ten is writing now, by chat.
     @Published private(set) var writing: [String: String] = [:]
@@ -33,7 +34,7 @@ final class ChatBrain: ObservableObject {
 
     private func system(_ id: UUID?) -> String {
         var s = """
-        You are Ten, a friendly physics tutor in an app where a high school student saves problems they got wrong.
+        You are Ten, a friendly \(store.area.rawValue) tutor in an app where a high school student saves problems they got wrong.
         Answer in the language the student writes in. Keep it short: a few sentences, or a few short lines for a calculation. Use simple words.
         Work out every calculation carefully and check units before you answer. If you are not sure, say so. Never invent a formula.
         If the student is stuck on a problem, help them see the next step first, but give the full solution when they ask for it.
@@ -62,7 +63,7 @@ final class ChatBrain: ObservableObject {
 struct ChatView: View {
     var problem: UUID?
     @EnvironmentObject var store: Store
-    @ObservedObject private var brain = ChatBrain.shared
+    @ObservedObject private var brain = ChatBrain.of(.selected)
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @FocusState private var typing: Bool
@@ -70,7 +71,7 @@ struct ChatView: View {
     private var key: String { problem?.uuidString ?? "main" }
     private var ideas: [String] {
         if problem != nil { return ["Explain it more simply", "Why do we use this formula?", "Give me a hint, not the answer"] }
-        guard let t = store.topicStats().first?.topic else { return ["What is Newton's second law?", "How do I start a hard problem?"] }
+        guard let t = store.topicStats().first?.topic else { return [store.area == .physics ? "What is Newton's second law?" : "What is Ohm's law?", "How do I start a hard problem?"] }
         return ["Explain \(t) simply", "Ask me a question about \(t)", "What should I study first?"]
     }
 
@@ -83,7 +84,7 @@ struct ChatView: View {
                         if lines.isEmpty {
                             VStack(spacing: 12) {
                                 TenFace(size: 110)
-                                Text(problem == nil ? "Ask me anything about physics" : "What's unclear?").font(.display(24)).foregroundStyle(Theme.ivory)
+                                Text(problem == nil ? "Ask me anything about \(store.area.rawValue)" : "What's unclear?").font(.display(24)).foregroundStyle(Theme.ivory)
                                 Text(problem == nil ? "I know the problems you saved." : "I have this problem and its solution.").foregroundStyle(.secondary)
                                 ForEach(ideas, id: \.self) { i in
                                     Button { send(i) } label: {
@@ -128,6 +129,7 @@ struct ChatView: View {
             }
             .navigationTitle(problem == nil ? "Ten" : "Ask about this problem").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if problem == nil { AreaMenu() }
                 if problem != nil { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
                 if !lines.isEmpty, now == nil {
                     ToolbarItem(placement: .primaryAction) {

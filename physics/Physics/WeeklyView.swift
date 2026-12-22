@@ -3,7 +3,8 @@ import SwiftUI
 /// Makes the quiz in the background, so you can look at other screens meanwhile.
 @MainActor
 final class WeeklyMaker: ObservableObject {
-    static let shared = WeeklyMaker()
+    private static let all = Dictionary(uniqueKeysWithValues: Area.allCases.map { ($0, WeeklyMaker()) })
+    static func of(_ a: Area) -> WeeklyMaker { all[a]! }
     @Published private(set) var step: String?
     func make(_ store: Store) {
         guard step == nil else { return }
@@ -13,14 +14,15 @@ final class WeeklyMaker: ObservableObject {
         let awake = Awake()
         Task {
             defer { step = nil; awake.end() }
-            store.addWeekly(await Trainer.weekly(m.problems, m.formulas) { self.step = $0 })
+            let q = await Area.$bound.withValue(store.area) { await Trainer.weekly(m.problems, m.formulas) { self.step = $0 } }
+            store.addWeekly(q)
         }
     }
 }
 
 struct WeeklyCard: View {
     @EnvironmentObject var store: Store
-    @ObservedObject private var maker = WeeklyMaker.shared
+    @ObservedObject private var maker = WeeklyMaker.of(.selected)
     @State private var open = false
 
     var body: some View {

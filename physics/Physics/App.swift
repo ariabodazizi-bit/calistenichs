@@ -2,11 +2,11 @@ import SwiftUI
 
 @main
 struct PhysicsApp: App {
-    @StateObject private var store = Store.shared
+    @AppStorage("area") private var area = Area.physics
     @StateObject private var solver = Solver.shared
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(store).environmentObject(solver)
+            RootView().environmentObject(Store.of(area)).environmentObject(solver)
                 .tint(Theme.rose).preferredColorScheme(.dark)
         }
     }
@@ -31,7 +31,7 @@ struct RootView: View {
                     Tab("Ten", systemImage: "bubble.left.fill", value: 3) { ChatView() }
                     Tab("Formulas", systemImage: "function", value: 4) { FormulasView() }
                     Tab("Weak spots", systemImage: "chart.bar.fill", value: 2) { TopicsView() }
-                }
+                }.id(store.area)
             }
         }
         .alert("Couldn't open your problems", isPresented: .constant(store.loadProblem != nil)) {
@@ -43,11 +43,12 @@ struct RootView: View {
             let d = UserDefaults.standard
             if d.bool(forKey: "selftest") { Task { print(await SelfTest.run()); fflush(stdout); exit(0) }; return }
             if d.bool(forKey: "demo") {
-                SelfTest.fillDemo(store); skipped = true
+                d.removeObject(forKey: "area"); SelfTest.fillDemo(.shared); skipped = true
                 switch d.string(forKey: "screen") ?? "" {
                 case "list": tab = 1
                 case "topics": tab = 2
                 case "home": tab = 0
+                case "electronics": d.set("electronics", forKey: "area"); SelfTest.fillElectronics(); tab = 4
                 case "chat": tab = 3
                 case "formulas": tab = 4
                 case let s: demo = s
@@ -76,5 +77,17 @@ struct DemoScreen: View {
         default: KeyView(first: true) {}
         }
         #endif
+    }
+}
+
+/// Switches between Physics and Electronics on every main page.
+struct AreaMenu: ToolbarContent {
+    @AppStorage("area") private var area = Area.physics
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Picker("Section", selection: $area) { ForEach(Area.allCases) { Label($0.title, systemImage: $0.icon).tag($0) } }
+            } label: { Label(area.title, systemImage: area.icon).labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)) }
+        }
     }
 }
