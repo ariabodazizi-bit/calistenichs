@@ -43,6 +43,9 @@ struct Formula: Codable, Equatable, Identifiable {
     var topic = Topics.other
     /// The problem it was first used in.
     var problem: UUID?
+    var created: Date?
+    /// The user chose the subject, so the app leaves it there.
+    var pinned: Bool?
 
     init(name: String, formula: String, meaning: String, topic: String = Topics.other, problem: UUID? = nil) {
         self.name = name; self.formula = formula; self.meaning = meaning; self.topic = topic; self.problem = problem
@@ -53,14 +56,36 @@ struct Formula: Codable, Equatable, Identifiable {
         name = clean(try c.decode(String.self, forKey: .name))
         formula = clean(try c.decodeIfPresent(String.self, forKey: .formula) ?? "")
         meaning = clean(try c.decodeIfPresent(String.self, forKey: .meaning) ?? "")
-        topic = try c.decodeIfPresent(String.self, forKey: .topic).map(Topics.match) ?? Topics.other
+        topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? Topics.other
         problem = try c.decodeIfPresent(UUID.self, forKey: .problem)
+        created = try c.decodeIfPresent(Date.self, forKey: .created)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
     }
 
     static func key(_ s: String) -> String { s.lowercased().filter { !$0.isWhitespace && !"·*×()'’.-".contains($0) } }
     func same(as f: Formula) -> Bool {
         Self.key(name) == Self.key(f.name) || (!formula.isEmpty && Self.key(formula) == Self.key(f.formula))
     }
+}
+
+/// One week's quiz: a new problem for each saved one, and every formula used.
+struct WeeklyQuiz: Codable, Equatable, Identifiable {
+    struct Item: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var topic: String
+        var text: String
+        var answers: [Answer]
+        var solution: Solution?
+        var problem: UUID?
+        /// The formula to remember. nil for a problem.
+        var formula: Formula?
+        var newNumbers = false
+        var right: Bool?
+    }
+    var id = UUID()
+    var made = Date()
+    var items: [Item]
+    var finished: Bool { items.allSatisfy { $0.right != nil } }
 }
 
 struct ChatLine: Codable, Equatable, Identifiable {
@@ -132,37 +157,43 @@ struct Problem: Codable, Identifiable, Equatable {
     }
 }
 
+/// Subjects belong to the user: the app sorts things into them but never makes a new one.
 enum Topics {
+    /// Things that fit no subject. Shown as "Unsorted".
     static let other = "Other"
-    static let all = ["Units and vectors", "Motion in a line", "Projectile motion", "Newton's laws", "Friction and inclines",
+    private static let lock = NSLock()
+    private static var saved = starter
+    /// Set by the store, read while solving in the background.
+    static var mine: [String] {
+        get { lock.withLock { saved } }
+        set { lock.withLock { saved = newValue } }
+    }
+    static var all: [String] { mine + [other] }
+
+    static let starter = ["Vektörler", "Bir Boyutta Hareket", "İki Boyutta Hareket", "Newton'ın Hareket Yasaları", "Sürtünme ve Eğik Düzlem",
+                          "Çembersel Hareket", "Kütle Çekimi", "İş, Güç ve Enerji", "İtme ve Momentum", "Tork ve Denge", "Basınç ve Kaldırma Kuvveti",
+                          "Isı ve Sıcaklık", "Basit Harmonik Hareket", "Dalgalar", "Optik", "Elektrostatik", "Elektrik Devreleri", "Manyetizma",
+                          "Elektromanyetik İndüksiyon", "Modern Fizik"]
+    /// Names from version 1.0, in the order of `starter`.
+    static let old = ["Units and vectors", "Motion in a line", "Projectile motion", "Newton's laws", "Friction and inclines",
                       "Circular motion", "Gravity", "Work and energy", "Momentum", "Rotation and torque", "Fluids and pressure",
                       "Heat and gases", "Oscillations", "Waves and sound", "Light and optics", "Electrostatics",
-                      "Electric circuits", "Magnetism", "Induction", "Modern physics", other]
-    static func match(_ s: String) -> String { all.first { $0.lowercased() == s.lowercased() } ?? other }
+                      "Electric circuits", "Magnetism", "Induction", "Modern physics"]
+    private static let icons = ["arrow.up.right", "figure.run", "basketball", "arrow.left.and.right", "triangle", "arrow.trianglehead.clockwise",
+                                "globe.europe.africa", "bolt", "circle.circle", "gearshape", "drop", "flame", "metronome", "waveform", "lightbulb",
+                                "plus.forwardslash.minus", "powerplug", "scope", "bolt.circle", "atom"]
+
+    static func equal(_ a: String, _ b: String) -> Bool {
+        a.compare(b, options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "tr_TR")) == .orderedSame
+    }
+    static func match(_ s: String) -> String {
+        let m = mine
+        return m.first { $0 == s } ?? m.first { equal($0, s) } ?? other
+    }
+    static func show(_ t: String) -> String { t == other ? "Unsorted" : t }
     static func icon(_ t: String) -> String {
-        switch t {
-        case "Units and vectors": "ruler"
-        case "Motion in a line": "figure.run"
-        case "Projectile motion": "basketball"
-        case "Newton's laws": "arrow.left.and.right"
-        case "Friction and inclines": "triangle"
-        case "Circular motion": "arrow.trianglehead.clockwise"
-        case "Gravity": "globe.europe.africa"
-        case "Work and energy": "bolt"
-        case "Momentum": "circle.circle"
-        case "Rotation and torque": "gearshape"
-        case "Fluids and pressure": "drop"
-        case "Heat and gases": "flame"
-        case "Oscillations": "metronome"
-        case "Waves and sound": "waveform"
-        case "Light and optics": "lightbulb"
-        case "Electrostatics": "plus.forwardslash.minus"
-        case "Electric circuits": "powerplug"
-        case "Magnetism": "scope"
-        case "Induction": "bolt.circle"
-        case "Modern physics": "atom"
-        default: "questionmark"
-        }
+        if t == other { return "tray" }
+        return starter.firstIndex(of: t).map { icons[$0] } ?? "book"
     }
 }
 

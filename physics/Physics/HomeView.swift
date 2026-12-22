@@ -32,6 +32,8 @@ struct HomeView: View {
                     }
                 }
 
+                WeeklyCard()
+
                 SectionTitle("Got one wrong?")
                 BigButton(title: "Take a photo", icon: "camera.fill") {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) { camera = true } else { showPhotos = true }
@@ -85,7 +87,7 @@ struct HomeView: View {
     private func topics(_ ps: [Problem]) -> String {
         var seen: [String] = []
         for p in ps where !seen.contains(p.topic) { seen.append(p.topic) }
-        return seen.prefix(3).joined(separator: ", ") + (seen.count > 3 ? " and more" : "")
+        return seen.prefix(3).map(Topics.show).joined(separator: ", ") + (seen.count > 3 ? " and more" : "")
     }
 }
 

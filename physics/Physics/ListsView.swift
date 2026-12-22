@@ -9,7 +9,7 @@ struct ListView: View {
                     Text("Problems you add show up here, sorted by topic.").foregroundStyle(.secondary)
                 }
                 ForEach(store.topicStats()) { t in
-                    SectionTitle(t.topic)
+                    SectionTitle(Topics.show(t.topic))
                     ForEach(store.problems.filter { $0.topic == t.topic }) { p in
                         NavigationLink(value: p.id) { ProblemRow(p: p) }.buttonStyle(.plain)
                     }
@@ -29,12 +29,12 @@ struct TopicsView: View {
         NavigationStack {
             Page {
                 if let worst = stats.first {
-                    Text("Study \(worst.topic) first").font(.display(24)).foregroundStyle(Theme.ivory)
+                    Text("Study \(Topics.show((stats.first { $0.topic != Topics.other } ?? worst).topic)) first").font(.display(24)).foregroundStyle(Theme.ivory)
                     Text("Counted from the problems you saved and the quizzes you got wrong.").font(.subheadline).foregroundStyle(.secondary)
                     ForEach(stats) { t in
                         Card {
                             HStack {
-                                Label(t.topic, systemImage: Topics.icon(t.topic)).font(.headline).foregroundStyle(Theme.ivory)
+                                Label(Topics.show(t.topic), systemImage: Topics.icon(t.topic)).font(.headline).foregroundStyle(Theme.ivory)
                                 Spacer()
                                 Text("\(t.misses)").font(.display(22)).foregroundStyle(Theme.ivory)
                             }

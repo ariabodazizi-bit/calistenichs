@@ -6,6 +6,7 @@ struct FormulasView: View {
     @State private var search = ""
     @State private var adding = false
     @State private var collecting = false
+    @State private var subjects = false
     @State private var error: String?
 
     private var found: [Formula] {
@@ -25,6 +26,7 @@ struct FormulasView: View {
                     }
                     if let error { Notice(icon: "exclamationmark.triangle.fill", color: Theme.warn, title: "Couldn't collect them", text: error) }
                 }
+                if search.isEmpty, store.formulas.contains(where: { $0.topic == Topics.other }) { SortButton(title: "Sort the unsorted formulas") }
                 if store.formulas.isEmpty {
                     Text("Every formula and theorem from your solved problems is saved here by itself.").foregroundStyle(.secondary)
                 } else if found.isEmpty {
@@ -33,29 +35,44 @@ struct FormulasView: View {
                 ForEach(Topics.all, id: \.self) { t in
                     let fs = found.filter { $0.topic == t }
                     if !fs.isEmpty {
-                        SectionTitle(t)
+                        SectionTitle(Topics.show(t))
                         ForEach(fs) { card($0) }
                     }
                 }
             }
             .navigationTitle("Formulas")
             .searchable(text: $search, prompt: "Search formulas")
-            .toolbar { Button("Add formula", systemImage: "plus") { adding = true } }
+            .toolbar {
+                Menu("Add", systemImage: "plus") {
+                    Button("New formula", systemImage: "function") { adding = true }
+                    Button("New subject", systemImage: "folder.badge.plus") { subjects = true }
+                }
+            }
             .navigationDestination(for: UUID.self) { ProblemView(id: $0) }
         }
         .sheet(isPresented: $adding) { AddFormulaView() }
+        .sheet(isPresented: $subjects) { NavigationStack { SubjectsView(sheet: true) } }
     }
 
     private func card(_ f: Formula) -> some View {
         Card {
-            Text(f.name).font(.headline).foregroundStyle(Theme.ivory)
+            HStack(alignment: .top) {
+                Text(f.name).font(.headline).foregroundStyle(Theme.ivory)
+                Spacer()
+                Menu {
+                    Picker("Move to", selection: Binding(get: { f.topic }, set: { store.setTopic($0, formula: f.id) })) {
+                        ForEach(Topics.all, id: \.self) { Text(Topics.show($0)) }
+                    }.pickerStyle(.menu)
+                    Button("Delete", systemImage: "trash", role: .destructive) { store.forget(f.id) }
+                } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 44, height: 28).contentShape(Rectangle()) }
+                .accessibilityLabel("Move or delete \(f.name)")
+            }
             if !f.formula.isEmpty { Text(f.formula).font(.system(.title3, design: .serif).weight(.medium)).foregroundStyle(Theme.rose).textSelection(.enabled) }
             if !f.meaning.isEmpty { Text(f.meaning).font(.subheadline).foregroundStyle(.secondary) }
             if let p = f.problem, store.problem(p) != nil {
                 NavigationLink("See the problem", value: p).font(.subheadline.weight(.semibold)).frame(minHeight: 32)
             }
         }
-        .contextMenu { Button("Delete", systemImage: "trash", role: .destructive) { store.forget(f.id) } }
     }
 
     private func collect(_ ps: [Problem]) {
@@ -83,9 +100,9 @@ struct AddFormulaView: View {
                 Field(placeholder: "Formula, like V = I·R", text: $f.formula)
                 Field(placeholder: "What it means", text: $f.meaning, lines: 2...8)
                 HStack {
-                    Text("Topic")
+                    Text("Subject")
                     Spacer()
-                    Picker("Topic", selection: $f.topic) { ForEach(Topics.all, id: \.self) { Text($0) } }
+                    Picker("Subject", selection: $f.topic) { ForEach(Topics.all, id: \.self) { Text(Topics.show($0)) } }
                 }
                 if exists { Notice(icon: "checkmark.circle.fill", color: Theme.warn, title: "You already have this one") }
             }
@@ -94,10 +111,89 @@ struct AddFormulaView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        if store.formulas.contains(where: { $0.same(as: f) }) { exists = true } else { store.learn([f]); dismiss() }
+                        if store.formulas.contains(where: { $0.same(as: f) }) { exists = true } else { f.pinned = f.topic == Topics.other ? nil : true; store.learn([f]); dismiss() }
                     }.disabled(f.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+        }
+    }
+}
+
+/// Asks Gemini where things belong. Subjects are never added here.
+struct SortButton: View {
+    let title: String
+    @EnvironmentObject var store: Store
+    @State private var busy = false
+    @State private var error: String?
+    var body: some View {
+        if busy {
+            HStack(spacing: 12) { ProgressView(); Text("Sorting").foregroundStyle(.secondary) }
+        } else {
+            BigButton(title: title, icon: "wand.and.stars", fill: Theme.raised) {
+                busy = true; error = nil
+                Task {
+                    defer { busy = false }
+                    do { try await Trainer.sort(store) } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        if let error { Notice(icon: "exclamationmark.triangle.fill", color: Theme.warn, title: "Couldn't sort them", text: error) }
+    }
+}
+
+/// Only the user adds, renames or deletes subjects.
+struct SubjectsView: View {
+    var sheet = false
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var new = ""
+    @State private var message: String?
+    @State private var renaming: String?
+    @State private var name = ""
+    @State private var sorting = false
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    TextField("New subject, like Vektörler", text: $new).onSubmit(add)
+                    Button("Add", action: add).fontWeight(.semibold).disabled(new.trimmingCharacters(in: .whitespaces).isEmpty || sorting)
+                }
+                if sorting { HStack(spacing: 12) { ProgressView(); Text("Moving formulas that fit it").foregroundStyle(.secondary) } }
+                if let message { Text(message).font(.footnote).foregroundStyle(Theme.warn) }
+            } footer: { Text("After you add one, formulas that belong there move into it. Formulas you moved yourself stay.") }
+                .listRowBackground(Theme.card)
+            Section {
+                ForEach(store.subjects, id: \.self) { s in
+                    Button { name = s; renaming = s } label: {
+                        HStack {
+                            Label(s, systemImage: Topics.icon(s)).foregroundStyle(Theme.ivory)
+                            Spacer()
+                            Text("\(store.formulas.filter { $0.topic == s }.count + store.problems.filter { $0.topic == s }.count)").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onDelete { i in for s in i.map({ store.subjects[$0] }) { store.deleteSubject(s) } }
+            } footer: { Text("Tap to rename, swipe left to delete. What was inside goes to Unsorted.") }
+                .listRowBackground(Theme.card)
+        }
+        .scrollContentBackground(.hidden).background(Backdrop())
+        .navigationTitle("Subjects").navigationBarTitleDisplayMode(.inline)
+        .toolbar { if sheet { Button("Done") { dismiss() } } }
+        .alert("Rename subject", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $name)
+            Button("Save") { if let r = renaming, !store.renameSubject(r, to: name) { message = "You already have a subject with that name." }; renaming = nil }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+    }
+
+    private func add() {
+        guard !sorting, !new.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard store.addSubject(new) else { message = "You already have that subject."; return }
+        new = ""; message = nil; sorting = true
+        Task {
+            defer { sorting = false }
+            do { try await Trainer.sort(store) } catch { message = "Added, but the formulas couldn't be sorted: \(error.localizedDescription)" }
         }
     }
 }

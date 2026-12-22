@@ -7,6 +7,8 @@ struct AppData: Codable, Equatable {
     var formulas: [Formula]?
     /// Chats by problem id, or "main".
     var chats: [String: [ChatLine]]?
+    var subjects: [String]?
+    var weekly: [WeeklyQuiz]?
 }
 
 struct TopicStat: Identifiable {
@@ -31,7 +33,14 @@ final class Store: ObservableObject {
         self.dir = dir ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: self.dir, withIntermediateDirectories: true)
         guard let raw = try? Data(contentsOf: file) else { return }
-        do { data = try Self.decoder.decode(AppData.self, from: raw) } catch {
+        do {
+            data = try Self.decoder.decode(AppData.self, from: raw)
+            if data.subjects == nil {
+                // Version 1.0 had fixed English subjects.
+                for i in data.problems.indices { if let n = Topics.old.firstIndex(of: data.problems[i].topic) { data.problems[i].topic = Topics.starter[n] } }
+            }
+            Topics.mine = data.subjects ?? Topics.starter
+        } catch {
             // Keep the unreadable file instead of writing over it.
             try? raw.write(to: self.dir.appendingPathComponent("physics-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
             loadProblem = "Your saved problems couldn't be read. A copy is in the Files app, in the Physics folder."
@@ -60,6 +69,71 @@ final class Store: ObservableObject {
         data.problems.removeAll { $0.id == id }; save()
     }
 
+    // MARK: Subjects
+
+    var subjects: [String] { data.subjects ?? Topics.starter }
+    private func setSubjects(_ s: [String]) { data.subjects = s; Topics.mine = s; save() }
+    @discardableResult func addSubject(_ name: String) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n != Topics.other, !subjects.contains(where: { Topics.equal($0, n) }) else { return false }
+        setSubjects(subjects + [n]); return true
+    }
+    private func move(from a: String, to b: String) {
+        for i in data.problems.indices where data.problems[i].topic == a { data.problems[i].topic = b }
+        data.formulas = data.formulas?.map { var f = $0; if f.topic == a { f.topic = b; if b == Topics.other { f.pinned = nil } }; return f }
+    }
+    @discardableResult func renameSubject(_ a: String, to name: String) -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n != Topics.other, !subjects.contains(where: { $0 != a && Topics.equal($0, n) }) else { return false }
+        move(from: a, to: n); setSubjects(subjects.map { $0 == a ? n : $0 }); return true
+    }
+    /// What was in it goes to Unsorted.
+    func deleteSubject(_ s: String) { move(from: s, to: Topics.other); setSubjects(subjects.filter { $0 != s }) }
+
+    /// Puts formulas and unsorted problems where they fit best among the user's subjects.
+    func sort(formulas f: [UUID: String], problems p: [UUID: String]) {
+        data.formulas = data.formulas?.map { x in var g = x; if x.pinned != true, let t = f[x.id] { g.topic = Topics.match(t) }; return g }
+        for i in data.problems.indices where data.problems[i].topic == Topics.other {
+            if let t = p[data.problems[i].id] { data.problems[i].topic = Topics.match(t) }
+        }
+        save()
+    }
+    func setTopic(_ t: String, formula id: UUID) {
+        data.formulas = data.formulas?.map { var f = $0; if f.id == id { f.topic = t; f.pinned = true }; return f }; save()
+    }
+
+    // MARK: Weekly quiz
+
+    var quizDay: Int { UserDefaults.standard.object(forKey: "quizDay") as? Int ?? 7 } // 1 is Sunday, 7 is Saturday
+    var weekly: WeeklyQuiz? { data.weekly?.last }
+
+    /// Since the last weekly quiz, but at most two weeks back.
+    func weekMaterial(_ now: Date = Date()) -> (problems: [Problem], formulas: [Formula]) {
+        let from = max(weekly?.made ?? .distantPast, Self.day(now, plus: -14))
+        let ps = problems.filter { $0.created > from && $0.quizzable }
+        let used = ps.flatMap { $0.solution?.formulas ?? [] }
+        return (ps, formulas.filter { f in (f.problem == nil && (f.created ?? .distantPast) > from) || used.contains { $0.same(as: f) } })
+    }
+    func lastQuizDay(_ now: Date = Date()) -> Date {
+        let back = (Calendar.current.component(.weekday, from: now) - quizDay + 7) % 7
+        return Self.day(now, plus: -back)
+    }
+    /// Ready from the quiz day on, when there was something to learn by the end of that day.
+    func weeklyReady(_ now: Date = Date()) -> Bool {
+        let d = lastQuizDay(now)
+        guard (weekly?.made ?? .distantPast) < d else { return false }
+        let m = weekMaterial(now), end = Self.day(d, plus: 1)
+        return m.problems.contains { $0.created < end } || m.formulas.contains { ($0.created ?? .distantFuture) < end }
+    }
+    func addWeekly(_ q: WeeklyQuiz) { data.weekly = Array(((data.weekly ?? []) + [q]).suffix(20)); save() }
+    func answerWeekly(_ item: UUID, right: Bool) {
+        guard var q = weekly, let i = q.items.firstIndex(where: { $0.id == item }), q.items[i].right == nil else { return }
+        q.items[i].right = right
+        data.weekly = Array((data.weekly ?? []).dropLast()) + [q]
+        save()
+        if let p = q.items[i].problem, q.items[i].formula == nil { record(p, right: right, newNumbers: q.items[i].newNumbers) }
+    }
+
     // MARK: Formulas and chats
 
     var formulas: [Formula] { data.formulas ?? [] }
@@ -67,7 +141,7 @@ final class Store: ObservableObject {
         var all = formulas
         for f in new where !f.name.isEmpty && !all.contains(where: { $0.same(as: f) }) {
             var g = f
-            g.id = UUID(); if let topic { g.topic = topic }; if let problem { g.problem = problem }
+            g.id = UUID(); g.created = Date(); if let topic { g.topic = topic }; if let problem { g.problem = problem }
             all.append(g)
         }
         if all != formulas { data.formulas = all; save() }
@@ -136,6 +210,18 @@ final class Store: ObservableObject {
         c.removeAllPendingNotificationRequests()
         guard UserDefaults.standard.object(forKey: "reminders") as? Bool ?? true else { return }
         let open = data.problems.filter { !$0.mastered && $0.quizzable }
+        let week = weekMaterial(now)
+        if !week.problems.isEmpty || !week.formulas.isEmpty {
+            let next = lastQuizDay(now)
+            for d in [next, Self.day(next, plus: 7)] {
+                guard let at = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: d), at > now else { continue }
+                let m = UNMutableNotificationContent()
+                m.title = "Weekly quiz"; m.body = "Your quiz about this week's problems and formulas is ready."; m.sound = .default
+                let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+                c.add(UNNotificationRequest(identifier: "weekly", content: m, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+                break
+            }
+        }
         for n in 0..<31 {
             let start = Self.day(now, plus: n), end = Self.day(now, plus: n + 1)
             let new = open.filter { $0.due >= start && $0.due < end }.count

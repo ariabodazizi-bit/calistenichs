@@ -31,21 +31,26 @@ enum Trainer {
     private static func arr(_ i: [String: Any]) -> [String: Any] { ["type": "array", "items": i] }
 
     private static var formulaShape: [String: Any] {
-        obj(["name": str("The usual English name, e.g. 'Newton's second law'"), "formula": str("The general form with symbols only, no numbers, e.g. 'F = m·a'"),
-             "meaning": str("What it says and what each symbol means, with units, in one or two short sentences")])
+        obj(["topic": ["type": "string", "enum": Topics.all, "description": "The subject this formula itself belongs to, which can differ from the problem's. 'Other' if none fits well"],
+             "name": str("The usual Turkish name, e.g. 'Newton'ın ikinci yasası' or 'Kosinüs teoremi'"), "formula": str("The general form with symbols only, no numbers, e.g. 'F = m·a'"),
+             "meaning": str("In Turkish: what it says and what each symbol means, with units, in one or two short sentences")])
     }
 
-    static var solutionShape: [String: Any] {
-        obj([
-            "topic": ["type": "string", "enum": Topics.all],
-            "idea": str("The key idea in one or two simple sentences"),
-            "steps": arr(obj(["title": str("Short name of the step"), "text": str("What we do and why, simple words"), "math": str("The equation with numbers and units, plain Unicode text")], optional: ["math"])),
-            "answers": arr(obj([
+    private static var answersShape: [String: Any] {
+        arr(obj([
                 "label": str("Which quantity or part this is, e.g. 'a' or 'time'"),
                 "text": str("The final value with its unit, e.g. '5 m/s'. Only the value, no words"),
                 "si": ["type": "number", "description": "The same value converted to SI units (angles in degrees). Leave out if the answer is not a number"],
                 "choice": str("Letter of the correct option. Leave out if not multiple choice"),
-            ], optional: ["si", "choice"])),
+            ], optional: ["si", "choice"]))
+    }
+
+    static var solutionShape: [String: Any] {
+        obj([
+            "topic": ["type": "string", "enum": Topics.all, "description": "The subject that fits best. 'Other' if none fits well"],
+            "idea": str("The key idea in one or two simple sentences"),
+            "steps": arr(obj(["title": str("Short name of the step"), "text": str("What we do and why, simple words"), "math": str("The equation with numbers and units, plain Unicode text")], optional: ["math"])),
+            "answers": answersShape,
             "trap": str("The mistake students usually make here, one sentence"),
             "problem": str("Only if the problem can't be solved as written (missing or contradictory data): what is wrong. Otherwise leave out"),
             "formulas": arr(formulaShape),
@@ -53,10 +58,10 @@ enum Trainer {
     }
 
     static var style: String {
-        let same = UserDefaults.standard.bool(forKey: "sameLanguage")
+        let language = UserDefaults.standard.string(forKey: "language") ?? "problem"
         let g = UserDefaults.standard.string(forKey: "g") ?? "9.8"
         return """
-        Write for a high school student, in \(same ? "the same language as the problem" : "simple English"). Never use LaTeX, Markdown or $ signs. \
+        Write for a high school student, in \(language == "tr" ? "simple Turkish" : language == "en" ? "simple English" : "the same language as the problem"). Never use LaTeX, Markdown or $ signs. \
         Write math as plain Unicode text, like v² = u² + 2as or F = 5 × 10³ N.
         If the problem doesn't give g, use g = \(g) m/s². If it does, use the given value.
         """
@@ -215,10 +220,6 @@ enum Trainer {
     /// Formulas for problems that were solved before the app collected them.
     static func formulas(for ps: [Problem]) async throws -> [Formula] {
         struct List: Decodable { var formulas: [Formula] }
-        var shape = formulaShape
-        var props = shape["properties"] as? [String: Any] ?? [:]
-        props["topic"] = ["type": "string", "enum": Topics.all]
-        shape["properties"] = props; shape["required"] = props.keys.sorted()
         let list = ps.map { p in "PROBLEM: \(p.text)\nSTEPS: " + (p.solution?.steps.map { "\($0.text) \($0.math ?? "")" }.joined(separator: " ") ?? "") }.joined(separator: "\n\n")
         let prompt = """
         List every physics formula, law or theorem used in these solved problems, each one once, in its general form without numbers.
@@ -226,7 +227,85 @@ enum Trainer {
 
         \(list)
         """
-        return try await Gemini.ask(List.self, task: "formulas", prompt: prompt, schema: obj(["formulas": arr(shape)]), thinking: "minimal").0.formulas
+        return try await Gemini.ask(List.self, task: "formulas", prompt: prompt, schema: obj(["formulas": arr(formulaShape)]), thinking: "minimal").0.formulas
+    }
+
+    /// Finds the best subject for formulas and unsorted problems.
+    @MainActor static func sort(_ store: Store) async throws {
+        struct Sorted: Decodable { struct One: Decodable { var number: Int; var topic: String }; var items: [One] }
+        let fs = store.formulas.filter { $0.pinned != true }, ps = store.problems.filter { $0.topic == Topics.other }
+        guard !fs.isEmpty || !ps.isEmpty else { return }
+        let lines = fs.map { "\($0.name): \($0.formula)" } + ps.map { String($0.title.prefix(300)) }
+        let prompt = """
+        Put each of these physics formulas and problems into the one subject it belongs to best. The subjects were chosen by a high school student. \
+        For example, the cosine theorem belongs to vectors. Use 'Other' only if none fits.
+
+        SUBJECTS: \(Topics.all.joined(separator: "; "))
+
+        ITEMS:
+        \(lines.enumerated().map { "\($0.offset). \($0.element)" }.joined(separator: "\n"))
+        """
+        let shape = obj(["items": arr(obj(["number": ["type": "integer"], "topic": ["type": "string", "enum": Topics.all]]))])
+        let r = try await Gemini.ask(Sorted.self, task: "sort", prompt: prompt, schema: shape, thinking: "low").0
+        var f: [UUID: String] = [:], p: [UUID: String] = [:]
+        for o in r.items where o.number >= 0 && o.number < lines.count {
+            if o.number < fs.count { f[fs[o.number].id] = o.topic } else { p[ps[o.number - fs.count].id] = o.topic }
+        }
+        store.sort(formulas: f, problems: p)
+    }
+
+    /// One question for every problem and formula of the week. New problems are only used when two separate solutions agree;
+    /// otherwise the original one is asked again, so nothing is left out.
+    static func weekly(_ ps: [Problem], _ fs: [Formula], progress: @MainActor (String) -> Void = { _ in }) async -> WeeklyQuiz {
+        struct Texts: Decodable { struct One: Decodable { var number: Int; var text: String }; var problems: [One] }
+        struct Solved: Decodable { struct One: Decodable { var number: Int; var solution: Solution }; var solutions: [One] }
+        struct Answered: Decodable { struct One: Decodable { var number: Int; var answers: [Answer] }; var solutions: [One] }
+
+        var items = ps.map { p in
+            WeeklyQuiz.Item(topic: p.topic, text: p.text + (p.diagram.isEmpty ? "" : "\n\n" + p.diagram),
+                            answers: p.book.isEmpty ? p.solution?.answers ?? [] : [Answer(text: p.book, choice: Compare.letter(p.book))],
+                            solution: p.check == .bookFailed ? nil : p.solution, problem: p.id)
+        }
+        // A few at a time keeps each answer short enough to be careful and quick.
+        for start in stride(from: 0, to: min(ps.count, 12), by: 4) {
+            let group = Array(ps[start..<min(start + 4, ps.count)])
+            await progress("Writing new problems (\(start + 1) to \(start + group.count) of \(min(ps.count, 12)))")
+            do {
+                let prompt = """
+                For each numbered physics problem, write one new problem of the same type: same method and difficulty, new numbers, a slightly different situation.
+                Each must be complete without a figure, realistic, and have exactly one numeric answer. State g if it is needed. No answer options, no hints, no solutions.
+                Write each in the language of its original, as plain text without LaTeX.
+
+                \(group.enumerated().map { "PROBLEM \($0.offset):\n\($0.element.text)\n\($0.element.diagram)" }.joined(separator: "\n\n"))
+                """
+                let shape = obj(["problems": arr(obj(["number": ["type": "integer"], "text": str("The new problem")]))])
+                let new = try await Gemini.ask(Texts.self, task: "weeklytexts", prompt: prompt, schema: shape, thinking: "low").0.problems.filter { group.indices.contains($0.number) }
+                guard !new.isEmpty else { continue }
+                await progress("Checking the answers twice")
+                let solve = """
+                Solve each numbered physics problem. Work each one out carefully and check units, signs and size before you answer. \
+                Give the final value with its unit. Explain in 2 to 4 short steps.
+                \(style)
+
+                \(new.map { "PROBLEM \($0.number):\n\($0.text)" }.joined(separator: "\n\n"))
+                """
+                let full = obj(["solutions": arr(obj(["number": ["type": "integer"], "solution": solutionShape]))])
+                async let one = Gemini.ask(Solved.self, task: "weeklysolve", prompt: solve, schema: full, thinking: "medium").0.solutions
+                async let two = Gemini.ask(Answered.self, task: "weeklycheck", prompt: solve, schema: obj(["solutions": arr(obj(["number": ["type": "integer"], "answers": answersShape]))]), thinking: "medium", second: true).0.solutions
+                let (a, b) = try await (one, two)
+                for n in new {
+                    guard let s = a.first(where: { $0.number == n.number })?.solution, let c = b.first(where: { $0.number == n.number })?.answers,
+                          !s.answers.isEmpty, (s.problem ?? "").isEmpty,
+                          (try? await same(Compare.solutions(s.answers, c), s.answers.line, c.line, text: n.text)) == true else { continue }
+                    let i = start + n.number
+                    items[i].text = clean(n.text); items[i].answers = s.answers; items[i].solution = tidy(s); items[i].newNumbers = true
+                }
+            } catch { continue } // the originals stay
+        }
+        let cards = fs.map { f in
+            WeeklyQuiz.Item(topic: f.topic, text: f.name, answers: [Answer(text: f.formula.isEmpty ? f.meaning : f.formula)], problem: f.problem, formula: f)
+        }
+        return WeeklyQuiz(items: cards + items)
     }
 
     /// The same problem with new numbers. Only returned when two separate solutions agree.
@@ -281,7 +360,7 @@ final class Solver: ObservableObject {
                     timing = "First answer after \(seconds()) s (\(model))"
                     put { show(&$0, s); $0.check = nil; $0.other = nil; $0.timing = timing }
                 })
-                if ![.disagreed, .bookFailed].contains(r.check) { store.learn(r.solution.formulas ?? [], topic: r.solution.topic, problem: id) }
+                if ![.disagreed, .bookFailed].contains(r.check) { store.learn(r.solution.formulas ?? [], problem: id) }
                 put { show(&$0, r.solution); $0.check = r.check; $0.other = r.other; $0.timing = timing + ", checked after \(seconds()) s" }
             } catch { errors[id] = error.localizedDescription }
         }

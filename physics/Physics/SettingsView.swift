@@ -6,7 +6,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("gemini.key") private var key = ""
     @AppStorage("g") private var g = "9.8"
-    @AppStorage("sameLanguage") private var same = false
+    @AppStorage("language") private var language = "problem"
+    @AppStorage("quizDay") private var quizDay = 7
     @AppStorage("reminders") private var reminders = true
 
     var body: some View {
@@ -18,17 +19,20 @@ struct SettingsView: View {
                     .listRowBackground(Theme.card)
                 Section {
                     Picker("Gravity (g)", selection: $g) { Text("9.8").tag("9.8"); Text("9.81").tag("9.81"); Text("10").tag("10") }
-                    Picker("Explain in", selection: $same) { Text("English").tag(false); Text("Problem's language").tag(true) }
+                    Picker("Explain in", selection: $language) { Text("Problem's language").tag("problem"); Text("Turkish").tag("tr"); Text("English").tag("en") }
                 } footer: { Text("Gravity is only used when the problem doesn't give a value. Pick the one your class uses.") }
                     .listRowBackground(Theme.card)
                 Section {
-                    Toggle("Remind me at 17:00", isOn: $reminders)
-                } footer: { Text("Only on days with a quiz.") }.listRowBackground(Theme.card)
+                    NavigationLink { SubjectsView() } label: { LabeledContent("Subjects", value: "\(store.subjects.count)") }
+                    Picker("Weekly quiz on", selection: $quizDay) { ForEach(1...7, id: \.self) { Text(Calendar.current.weekdaySymbols[$0 - 1]).tag($0) } }
+                    Toggle("Reminders", isOn: $reminders)
+                } footer: { Text("At 17:00 on days with a quiz, and at 16:00 for the weekly quiz.") }.listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .onChange(of: reminders) { _, on in if on { Store.askForReminders() }; store.scheduleReminders() }
+            .onChange(of: quizDay) { store.scheduleReminders() }
         }
     }
 }

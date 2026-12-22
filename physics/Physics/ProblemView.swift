@@ -19,7 +19,7 @@ struct ProblemView: View {
 
     private func content(_ p: Problem) -> some View {
         Page {
-            Text(p.topic).font(.display(28)).foregroundStyle(Theme.ivory)
+            Text(Topics.show(p.topic)).font(.display(28)).foregroundStyle(Theme.ivory)
             Card {
                 Text(p.text).textSelection(.enabled)
                 if !p.diagram.isEmpty { Text(p.diagram).font(.subheadline).foregroundStyle(.secondary) }
@@ -140,9 +140,9 @@ struct EditView: View {
                 SectionTitle("Correct answer from your book")
                 Field(placeholder: "Example: 5 m/s", text: $p.book)
                 HStack {
-                    Text("Topic")
+                    Text("Subject")
                     Spacer()
-                    Picker("Topic", selection: $p.topic) { ForEach(Topics.all, id: \.self) { Text($0) } }
+                    Picker("Subject", selection: $p.topic) { ForEach(Topics.all, id: \.self) { Text(Topics.show($0)) } }
                 }
             }
             .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)

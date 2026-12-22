@@ -69,6 +69,8 @@ struct DemoScreen: View {
         case "check": NavigationStack { CheckView(photo: nil, item: SelfTest.demoRead, more: []) { _ in } }
         case "good": NavigationStack { ProblemView(id: store.problems[0].id) }
         case "warn": NavigationStack { ProblemView(id: store.problems[1].id) }
+        case "subjects": NavigationStack { SubjectsView(sheet: true) }
+        case "weekly": WeeklyView(demo: ("F = ma", true))
         case "quiz": QuizView(ids: store.due().map(\.id), demoTyped: "4.9 m/s²")
         default: KeyView(first: true) {}
         }

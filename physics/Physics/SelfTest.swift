@@ -55,9 +55,42 @@ enum SelfTest {
 
         // Formulas: each one once, kept after the problem is gone
         let n2 = Formula(name: "Newton's second law", formula: "F = m·a", meaning: "")
-        s.learn([n2, Formula(name: "Newton’s Second Law", formula: "ΣF = m a", meaning: ""), Formula(name: "Force", formula: "F=ma", meaning: "")], topic: "Newton's laws", problem: p.id)
-        check(s.formulas.count == 1 && s.formulas[0].topic == "Newton's laws", "formulas once")
+        s.learn([n2, Formula(name: "Newton’s Second Law", formula: "ΣF = m a", meaning: ""), Formula(name: "Force", formula: "F=ma", meaning: "")], topic: "Newton'ın Hareket Yasaları", problem: p.id)
+        check(s.formulas.count == 1 && s.formulas[0].topic == "Newton'ın Hareket Yasaları", "formulas once")
         s.learn([Formula(name: "Weight", formula: "W = m·g", meaning: "")]); check(s.formulas.count == 2, "new formula added")
+        check(s.formulas[0].topic == "Newton'ın Hareket Yasaları", "formula subject")
+        // Subjects are the user's
+        check(s.addSubject("Trigonometri") && !s.addSubject("trigonometri ") && !s.addSubject("vektörler") && Topics.match("Trigonometri") == "Trigonometri" && Topics.match("Something new") == Topics.other, "add subject")
+        Gemini.mock = { _, _ in "{\"items\":[{\"number\":1,\"topic\":\"Trigonometri\"},{\"number\":0,\"topic\":\"Made up\"},{\"number\":99,\"topic\":\"Optik\"}]}" }
+        try? await Trainer.sort(s)
+        check(s.formulas.map(\.topic) == [Topics.other, "Trigonometri"] && s.subjects.count == Topics.starter.count + 1, "sorting adds no subject")
+        s.setTopic("Vektörler", formula: s.formulas[1].id); try? await Trainer.sort(s)
+        check(s.formulas[1].topic == "Vektörler", "moved by hand stays")
+        check(s.renameSubject("Vektörler", to: "Vektör") && s.formulas[1].topic == "Vektör" && !s.renameSubject("Vektör", to: "Optik"), "rename subject")
+        s.deleteSubject("Vektör"); check(s.formulas[1].topic == Topics.other && !s.subjects.contains("Vektör"), "delete subject")
+
+        // Weekly quiz
+        s.update(p.id) { $0.solution?.formulas = [n2]; $0.book = ""; $0.check = .agreed; $0.created = Date() }
+        let later = Date().addingTimeInterval(1)
+        check(s.weekMaterial(later).problems.count == 1 && s.weekMaterial(later).formulas.count == 2, "week material")
+        let q1 = Self.day(later, weekday: s.quizDay)
+        check(s.weeklyReady(q1.addingTimeInterval(3600 * 20)) && s.lastQuizDay(q1.addingTimeInterval(3600)) == q1, "ready on the quiz day")
+        Gemini.mock = { t, _ in
+            switch t {
+            case "weeklytexts": return "{\"problems\":[{\"number\":0,\"text\":\"New one\"}]}"
+            case "weeklysolve": return "{\"solutions\":[{\"number\":0,\"solution\":\(json("8 N"))}]}"
+            default: return "{\"solutions\":[{\"number\":0,\"answers\":[{\"text\":\"8 N\"}]}]}"
+            }
+        }
+        var w = await Trainer.weekly([q()], s.formulas)
+        check(w.items.count == 3 && w.items[2].text == "New one" && w.items[2].newNumbers && w.items[2].answers.line == "8 N", "weekly quiz")
+        s.addWeekly(w)
+        let before = q().attempts.count
+        for i in w.items { s.answerWeekly(i.id, right: false) }
+        check(s.weekly?.finished == true && q().attempts.count == before + 1 && s.weekMaterial(Date()).problems.isEmpty, "weekly answers")
+        Gemini.mock = { _, _ in throw AIError("limit") }
+        w = await Trainer.weekly([q()], [])
+        check(w.items.count == 1 && w.items[0].text == "x" && !w.items[0].newNumbers, "original kept when offline")
         s.delete(p.id); check(s.formulas.count == 2 && s.problems.isEmpty, "formulas stay")
         check((try? Store.decoder.decode(AppData.self, from: Data("{\"problems\":[]}".utf8)))?.formulas == nil, "old file opens")
         Gemini.mock = { t, q in t == "chat" && q.contains("hello") ? "**Hi**" : "" }
@@ -99,6 +132,10 @@ enum SelfTest {
         return bad.isEmpty ? "SELFTEST OK" : "SELFTEST FAILED: " + bad.joined(separator: "; ")
     }
 
+    /// The next such weekday, at midnight.
+    static func day(_ d: Date, weekday: Int) -> Date {
+        Store.day(d, plus: (weekday - Calendar.current.component(.weekday, from: d) + 7) % 7)
+    }
     static func json(_ a: String) -> String {
         "{\"topic\":\"Momentum\",\"idea\":\"i\",\"steps\":[],\"answers\":[{\"label\":\"v\",\"text\":\"\(a)\"}]}"
     }
@@ -111,9 +148,9 @@ enum SelfTest {
 
     static func fillDemo(_ store: Store) {
         for f in store.formulas { store.forget(f.id) }
-        store.learn([Formula(name: "Newton's second law", formula: "F = m·a", meaning: "The net force F (N) equals mass m (kg) times acceleration a (m/s²).", topic: "Newton's laws"),
-                     Formula(name: "Force along a slope", formula: "F = m·g·sin θ", meaning: "The part of the weight that pulls down a slope with angle θ.", topic: "Friction and inclines"),
-                     Formula(name: "Conservation of momentum", formula: "m₁v₁ + m₂v₂ = m₁v₁′ + m₂v₂′", meaning: "Without outside forces, total momentum before and after a collision is the same.", topic: "Momentum")])
+        store.learn([Formula(name: "Newton'ın ikinci yasası", formula: "F = m·a", meaning: "Net kuvvet F (N), kütle m (kg) ile ivmenin a (m/s²) çarpımıdır.", topic: "Newton'ın Hareket Yasaları"),
+                     Formula(name: "Eğik düzlemde ağırlığın bileşeni", formula: "F = m·g·sin θ", meaning: "Ağırlığın, eğimi θ olan düzlem boyunca aşağı çeken kısmı.", topic: "Sürtünme ve Eğik Düzlem"),
+                     Formula(name: "Momentumun korunumu", formula: "m₁v₁ + m₂v₂ = m₁v₁′ + m₂v₂′", meaning: "Dış kuvvet yoksa çarpışmadan önceki ve sonraki toplam momentum eşittir.", topic: "İtme ve Momentum")])
         store.setChat("main", [ChatLine(mine: true, text: "Why does the mass cancel on a slope?"),
                                ChatLine(mine: false, text: "Because a heavier block is pulled harder, but it is also harder to speed up.\n\nm·g·sin θ = m·a, so a = g·sin θ")])
         for p in store.problems { store.delete(p.id) }
@@ -129,10 +166,12 @@ enum SelfTest {
             if c == .disagreed { p.other = "20 N" }
             store.add(p)
         }
-        add("Momentum", "A 1200 kg car moving at 15 m/s hits a parked 800 kg car and they stick together. Find their speed.", "9 m/s", .book, due: 3, wrong: 1, right: 1)
-        add("Newton's laws", "Two blocks of 3 kg and 5 kg hang over a light pulley. Find the acceleration.", "2.45 m/s²", .agreed, due: 7, right: 2)
-        add("Friction and inclines", "A 4 kg crate slides on a floor with μ = 0.3. What force keeps it at constant speed?", "11.8 N", .disagreed, due: 1, wrong: 2)
-        add("Friction and inclines", demoRead.text, "4.9 m/s²", .agreed, due: 0, wrong: 1)
+        add("İtme ve Momentum", "A 1200 kg car moving at 15 m/s hits a parked 800 kg car and they stick together. Find their speed.", "9 m/s", .book, due: 3, wrong: 1, right: 1)
+        add("Newton'ın Hareket Yasaları", "Two blocks of 3 kg and 5 kg hang over a light pulley. Find the acceleration.", "2.45 m/s²", .agreed, due: 7, right: 2)
+        add("Sürtünme ve Eğik Düzlem", "A 4 kg crate slides on a floor with μ = 0.3. What force keeps it at constant speed?", "11.8 N", .disagreed, due: 1, wrong: 2)
+        add("Sürtünme ve Eğik Düzlem", demoRead.text, "4.9 m/s²", .agreed, due: 0, wrong: 1)
+        store.addWeekly(WeeklyQuiz(items: [WeeklyQuiz.Item(topic: "Newton'ın Hareket Yasaları", text: "Newton'ın ikinci yasası", answers: [Answer(text: "F = m·a")], formula: store.formulas[0]),
+                                           WeeklyQuiz.Item(topic: "Sürtünme ve Eğik Düzlem", text: demoRead.text, answers: [Answer(text: "4.9 m/s²")])]))
     }
 }
 #endif
