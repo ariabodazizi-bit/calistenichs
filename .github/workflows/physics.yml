@@ -46,38 +46,6 @@ jobs:
           for f in shots/*.png; do n=$(basename $f .png); [ $n = warm ] && continue
             sips -Z 1300 -s format jpeg -s formatOptions 65 $f --out $n.jpg >/dev/null
             base64 -i $n.jpg | tr -d '\n' | fold -w 4000 | sed "s/^/IMG $n /"; echo; done
-  selftest:
-    if: ${{ !contains(github.event.head_commit.message, '[preview]') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: physics
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
-          brew install xcodegen && xcodegen generate
-      - name: Build for simulator
-        run: |
-          set -o pipefail
-          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=$(uname -m) \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
-          test -d simbuild/Build/Products/Debug-iphonesimulator/Physics.app
-      - name: Self test
-        run: |
-          RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["identifier"].find("iOS-26")>0]; print(r[-1]["identifier"])')
-          ID=$(xcrun simctl create shots "iPhone 17 Pro Max" "$RT")
-          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
-          xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
-          APP=com.ariabod.physics
-          xcrun simctl launch --console "$ID" $APP -selftest YES | tee self.log
-          grep -q "SELFTEST OK" self.log
   build:
     if: ${{ !contains(github.event.head_commit.message, '[preview]') }}
     # Mac machines are often short, so ask for three kinds; the first one done is enough.
@@ -108,3 +76,19 @@ jobs:
           name: Physics ${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           files: physics/Physics.ipa
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=$(uname -m) \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
+          test -d simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+      - name: Self test
+        run: |
+          RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["identifier"].find("iOS-26")>0]; print(r[-1]["identifier"])')
+          ID=$(xcrun simctl create shots "iPhone 17 Pro Max" "$RT")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" simbuild/Build/Products/Debug-iphonesimulator/Physics.app
+          APP=com.ariabod.physics
+          xcrun simctl launch --console "$ID" $APP -selftest YES | tee self.log
+          grep -q "SELFTEST OK" self.log
