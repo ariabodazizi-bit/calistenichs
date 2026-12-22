@@ -10,7 +10,7 @@ jobs:
   # Commit message with [preview]: self-test and screenshots in the simulator.
   preview:
     if: ${{ contains(github.event.head_commit.message, '[preview]') }}
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -24,7 +24,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Physics.xcodeproj -scheme Physics -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=x86_64 \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild ARCHS=$(uname -m) \
             CODE_SIGNING_ALLOWED=NO build 2>&1 | tee sim.log | grep -E "error:|BUILD" || true
           test -d simbuild/Build/Products/Debug-iphonesimulator/Physics.app
       - name: Self test and screenshots
